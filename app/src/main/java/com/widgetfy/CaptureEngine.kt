@@ -19,7 +19,9 @@ import android.webkit.WebViewClient
 object CaptureEngine {
 
     private const val DEFAULT_VIEWPORT_WIDTH_PX = 1080
-    private const val SETTLE_DELAY_MS = 500L
+    private const val MIN_VIEWPORT_HEIGHT_PX = 480
+    private const val SETTLE_DELAY_MS = 250L
+    private const val MAX_CAPTURE_ATTEMPTS = 16
 
     fun captureRegion(
         context: Context,
@@ -32,7 +34,6 @@ object CaptureEngine {
         mainHandler.post {
             val webView = WebView(context.applicationContext)
             try {
-                WebView.enableSlowWholeDocumentDraw()
                 webView.settings.javaScriptEnabled = true
                 webView.settings.domStorageEnabled = true
                 webView.settings.useWideViewPort = false
@@ -48,30 +49,23 @@ object CaptureEngine {
                 webView.isDrawingCacheEnabled = true
 
                 val width = if (viewportWidthPx > 0) viewportWidthPx else DEFAULT_VIEWPORT_WIDTH_PX
+                var pageFinished = false
 
                 webView.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, finishedUrl: String?) {
-                        mainHandler.postDelayed({
-                            val bitmap = try {
-                                captureNow(view, width, region)
-                            } catch (t: Throwable) {
-                                null
-                            }
-                            try {
-                                view.destroy()
-                            } catch (ignored: Throwable) {
-                            }
-                            callback(bitmap)
-                        }, SETTLE_DELAY_MS)
+                        if (pageFinished) return
+                        pageFinished = true
+                        attemptCapture(mainHandler, view, width, region, callback, 0)
                     }
                 }
 
                 // Give the WebView a concrete viewport before loading.
+                val initialHeight = maxOf(region.bottom, MIN_VIEWPORT_HEIGHT_PX)
                 webView.measure(
                     View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                    View.MeasureSpec.makeMeasureSpec(initialHeight, View.MeasureSpec.EXACTLY)
                 )
-                webView.layout(0, 0, width, webView.measuredHeight)
+                webView.layout(0, 0, width, initialHeight)
                 webView.loadUrl(url)
             } catch (t: Throwable) {
                 try {
@@ -81,6 +75,44 @@ object CaptureEngine {
                 callback(null)
             }
         }
+    }
+
+    private fun attemptCapture(
+        handler: Handler,
+        view: WebView,
+        width: Int,
+        region: Rect,
+        callback: (Bitmap?) -> Unit,
+        attempt: Int
+    ) {
+        handler.postDelayed({
+            val bitmap = try {
+                captureNow(view, width, region)
+            } catch (t: Throwable) {
+                null
+            }
+            if ((bitmap == null || isBlank(bitmap)) && attempt < MAX_CAPTURE_ATTEMPTS) {
+                attemptCapture(handler, view, width, region, callback, attempt + 1)
+                return@postDelayed
+            }
+            try {
+                view.destroy()
+            } catch (ignored: Throwable) {
+            }
+            callback(bitmap)
+        }, SETTLE_DELAY_MS)
+    }
+
+    private fun isBlank(bitmap: Bitmap): Boolean {
+        val colors = HashSet<Int>()
+        for (y in 0 until 16) {
+            for (x in 0 until 16) {
+                val px = x * bitmap.width / 16
+                val py = y * bitmap.height / 16
+                colors.add(bitmap.getPixel(px, py))
+            }
+        }
+        return colors.size < 3
     }
 
     private fun captureNow(webView: WebView, width: Int, region: Rect): Bitmap? {
@@ -99,13 +131,7 @@ object CaptureEngine {
 
         val full = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(full)
-        // Prefer Chromium's recorded page picture; fall back to direct view drawing.
-        val picture = webView.capturePicture()
-        if (picture.width > 0 && picture.height > 0) {
-            picture.draw(canvas)
-        } else {
-            webView.draw(canvas)
-        }
+        webView.draw(canvas)
 
         val cropRect = safeCropRect(region, fullWidth, fullHeight)
         return if (cropRect.width() > 0 && cropRect.height() > 0 && cropRect != Rect(0, 0, fullWidth, fullHeight)) {

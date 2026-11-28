@@ -22,7 +22,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:hint="@string.hint_url"
+            android:hint="@string/hint_url"
             android:inputType="textUri"
             android:singleLine="true" />
 
@@ -30,7 +30,7 @@
             android:id="@+id/load_button"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string.load" />
+            android:text="@string/load" />
 
     </LinearLayout>
 
@@ -69,7 +69,7 @@
             android:id="@+id/refresh_input"
             android:layout_width="80dp"
             android:layout_height="wrap_content"
-            android:hint="@string.hint_refresh_minutes"
+            android:hint="@string/hint_refresh_minutes"
             android:inputType="number" />
 
     </LinearLayout>
@@ -78,7 +78,7 @@
         android:id="@+id/title_input"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:hint="@string.hint_title"
+        android:hint="@string/hint_title"
         android:singleLine="true" />
 
     <Button
@@ -86,13 +86,13 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="@string.save" />
+        android:text="@string/save" />
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="@string.select_help"
+        android:text="@string/select_help"
         android:textSize="12sp" />
 
 </LinearLayout>

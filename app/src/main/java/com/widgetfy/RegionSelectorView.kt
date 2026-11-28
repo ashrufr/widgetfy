@@ -24,9 +24,14 @@ class RegionSelectorView @JvmOverloads constructor(
         fun onSelectionChanged(selection: RectF)
     }
 
+    init {
+        isEnabled = false
+    }
+
     var selectionMode: Boolean = false
         set(value) {
             field = value
+            isEnabled = value
             invalidate()
         }
 

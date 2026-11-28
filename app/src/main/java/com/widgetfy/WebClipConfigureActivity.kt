@@ -64,6 +64,22 @@ class WebClipConfigureActivity : Activity() {
         titleInput.setText(existing.title)
         refreshInput.setText(existing.refreshMinutes.toString())
 
+        if (existing.url.isNotBlank()) webView?.loadUrl(existing.url)
+        webView?.post {
+            val view = webView ?: return@post
+            if (existing.viewportWidthPx > 0 && view.width > 0) {
+                val scale = view.width.toFloat() / existing.viewportWidthPx
+                regionSelector?.setSelectionRect(
+                    RectF(
+                        existing.region.left * scale,
+                        existing.region.top * scale,
+                        existing.region.right * scale,
+                        existing.region.bottom * scale
+                    )
+                )
+            }
+        }
+
         loadButton.setOnClickListener {
             val url = normalizeUrl(urlInput.text.toString())
             if (url.isNotBlank()) {
@@ -118,7 +134,7 @@ class WebClipConfigureActivity : Activity() {
         // Re-capture and render the widget.
         val appWidgetManager = AppWidgetManager.getInstance(this)
         WebClipWidgetProvider.render(this, appWidgetManager, appWidgetId)
-        CaptureService.start(this, appWidgetId)
+        CaptureJobService.schedule(this, appWidgetId)
 
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
         finish()
@@ -139,13 +155,13 @@ class WebClipConfigureActivity : Activity() {
 
         val sel: RectF = selector.getSelectionRect()
         val scale = view.scale.takeIf { it > 0f } ?: 1f
-        val scrollX = view.scrollX
-        val scrollY = view.scrollY
+        val scrollX = view.scrollX * scale
+        val scrollY = view.scrollY * scale
 
-        val left = floor((sel.left + scrollX) / scale).toInt()
-        val top = floor((sel.top + scrollY) / scale).toInt()
-        val right = ceil((sel.right + scrollX) / scale).toInt()
-        val bottom = ceil((sel.bottom + scrollY) / scale).toInt()
+        val left = floor(sel.left + scrollX).toInt()
+        val top = floor(sel.top + scrollY).toInt()
+        val right = ceil(sel.right + scrollX).toInt()
+        val bottom = ceil(sel.bottom + scrollY).toInt()
 
         return Rect(left, top, maxOf(right, left + 1), maxOf(bottom, top + 1))
     }

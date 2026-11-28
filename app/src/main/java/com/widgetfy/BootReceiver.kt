@@ -17,7 +17,7 @@ class BootReceiver : BroadcastReceiver() {
             val prefs = WebClipPrefs.load(context, id)
             if (prefs.url.isNotBlank()) {
                 RefreshScheduler.schedule(context, id, prefs.refreshMinutes)
-                CaptureService.start(context, id)
+                CaptureJobService.schedule(context, id)
             }
         }
     }
