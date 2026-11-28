@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="160dp"
+    android:viewportWidth="160"
+    android:viewportHeight="160">
+
+    <!-- Rounded white widget background. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8,8h144v144h-144z" />
+    <!-- Webpage-like content. -->
+    <path
+        android:fillColor="#FF3F51B5"
+        android:pathData="M16,24h128v10h-128z" />
+    <path
+        android:fillColor="#FFE8E8E8"
+        android:pathData="M16,42h128v8h-128z M16,54h96v8h-96z" />
+    <!-- Selected region. -->
+    <path
+        android:fillColor="#FFFCE4EC"
+        android:pathData="M28,74h104v56h-104z" />
+    <path
+        android:strokeColor="#FFFF4081"
+        android:strokeWidth="3"
+        android:fillColor="#00FFFFFF"
+        android:pathData="M28,74h104v56h-104z" />
+    <path
+        android:fillColor="#FF9AA0A6"
+        android:pathData="M36,84h60v6h-60z M36,96h88v6h-88z M36,108h48v6h-48z M36,120h72v6h-72z" />
+
+</vector>

@@ -1,0 +1,36 @@
+# Gradle
+.gradle/
+build/
+app/build/
+app/release/
+app/.cxx/
+app/.externalNativeBuild/
+
+# Local Android SDK config
+local.properties
+app/local.properties
+
+# Android Studio
+.idea/
+*.iml
+*.ipr
+*.iws
+captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+# Keystores / signing secrets
+*.jks
+*.keystore
+keystore.properties
+secring.gpg
+
+# Packaged artifacts
+*.apk
+*.aab
+*.ap_
+
+# Misc
+.DS_Store
+tmp/

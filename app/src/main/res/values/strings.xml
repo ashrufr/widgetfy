@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Widgetfy</string>
+
+    <!-- About text -->
+    <string name="main_subtitle">Turn any portion of a website into a resizable home-screen widget</string>
+    <string name="main_instructions">Add a web-clip widget, load a website, select the portion you want, and save. The widget is resizable and refreshes periodically.</string>
+    <string name="main_manual">Long-press your home screen → Widgets → Widgetfy, or tap the button below. Tap a placed widget to reconfigure it.</string>
+    <string name="about_text">Widgetfy is a web-clip widget app. Load a webpage, select a rectangular portion, and place it as a resizable home-screen widget. The selected region is re-captured periodically. No third-party libraries; only INTERNET, ACCESS_NETWORK_STATE, and RECEIVE_BOOT_COMPLETED permissions.</string>
+
+    <string name="add_webclip">Add web-clip widget</string>
+
+    <string name="webclip_widget_label">Web clip</string>
+    <string name="webclip_placeholder">Tap to add a webpage portion</string>
+    <string name="configure_webclip_widget">Web-clip widget</string>
+
+    <string name="hint_url">https://example.com</string>
+    <string name="hint_title">Widget title (optional)</string>
+    <string name="hint_refresh_minutes">min</string>
+    <string name="load">Load</string>
+    <string name="select_area">Select area</string>
+    <string name="selecting_area">Selecting…</string>
+    <string name="select_help">Scroll the page, tap “Select area”, then drag a rectangle over the portion to capture. Leave nothing selected to capture the visible area. Set refresh minutes, then Save.</string>
+    <string name="save">Save</string>
+</resources>
