@@ -32,13 +32,15 @@ import kotlin.math.sqrt
  */
 object CaptureEngine {
 
+    private const val TAG = "WidgetfyCapture"
+
     private const val DEFAULT_VIEWPORT_WIDTH_PX = 1080
     private const val MIN_VIEWPORT_HEIGHT_PX = 480
-    private const val SETTLE_DELAY_MS = 250L
-    private const val MAX_CAPTURE_ATTEMPTS = 16
+    private const val SETTLE_DELAY_MS = 400L
+    private const val MAX_CAPTURE_ATTEMPTS = 24
 
     /** Hard stop, so a page that never finishes loading cannot leave a job running. */
-    private const val LOAD_TIMEOUT_MS = 25_000L
+    private const val LOAD_TIMEOUT_MS = 45_000L
 
     /** Ceiling on the height we will lay a WebView out at. */
     private const val MAX_PAGE_HEIGHT_PX = 16_000
@@ -162,6 +164,7 @@ object CaptureEngine {
             val bitmap = try {
                 captureNow(view, width, region, maxWidthPx, maxHeightPx)
             } catch (t: Throwable) {
+                android.util.Log.w(TAG, "captureNow threw on attempt $attempt", t)
                 null
             }
 
@@ -173,11 +176,26 @@ object CaptureEngine {
                 )
                 return@postDelayed
             }
+
+            android.util.Log.i(
+                TAG,
+                "capture finished after ${attempt + 1} attempt(s): " +
+                    "bitmap=${bitmap?.width}x${bitmap?.height} " +
+                    "blank=${bitmap?.let { isBlank(it) }} " +
+                    "contentHeight=${view.contentHeight} view=${view.width}x${view.height}"
+            )
             callback(bitmap)
         }, SETTLE_DELAY_MS)
     }
 
-    private fun isBlank(bitmap: Bitmap): Boolean {
+    /**
+     * True when the bitmap carries no visible content.
+     *
+     * An offscreen WebView often reports a fully painted document before it has
+     * actually rasterised anything, so this is how a capture that ran too early is
+     * recognised. Callers use it to avoid replacing a good capture with an empty one.
+     */
+    fun isBlank(bitmap: Bitmap): Boolean {
         val colors = HashSet<Int>()
         for (y in 0 until 16) {
             for (x in 0 until 16) {
@@ -212,11 +230,20 @@ object CaptureEngine {
         val crop = clampRect(region, fullWidth, fullHeight)
         if (crop.width() <= 0 || crop.height() <= 0) return null
 
+        // A detached WebView never receives a frame, so unless it is marked dirty
+        // draw() can keep handing back the same unpainted surface on every attempt.
+        webView.invalidate()
+
         // Scale the whole selection down into a bounded bitmap rather than cropping
         // it, so the widget still shows everything the user selected.
         val scale = captureScale(crop, maxWidthPx, maxHeightPx)
         val outWidth = max(1, (crop.width() * scale).roundToInt())
         val outHeight = max(1, (crop.height() * scale).roundToInt())
+
+        android.util.Log.i(
+            TAG,
+            "captureNow full=${fullWidth}x${fullHeight} crop=$crop scale=$scale out=${outWidth}x${outHeight}"
+        )
 
         val bitmap = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)

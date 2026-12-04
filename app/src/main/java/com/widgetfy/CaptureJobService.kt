@@ -69,12 +69,25 @@ class CaptureJobService : JobService() {
 
             var retry = false
             try {
-                if (bitmap != null) {
+                val blank = bitmap != null && CaptureEngine.isBlank(bitmap)
+                val hadPrevious = imageFile(this, appWidgetId).exists()
+
+                // An offscreen WebView can report a finished page before it has painted
+                // anything. Replacing a good capture with that empty frame would leave
+                // the widget blank until the next successful refresh, so keep the
+                // previous image and only fall back to it.
+                if (bitmap != null && (!blank || !hadPrevious)) {
                     saveBitmap(this, appWidgetId, bitmap)
-                } else {
+                } else if (bitmap == null) {
                     retry = !hasNetwork()
                 }
-                WebClipWidgetProvider.updateWidget(this, appWidgetId, bitmap)
+
+                if (blank && hadPrevious) {
+                    Log.w(TAG, "Capture for widget $appWidgetId was blank; kept previous image")
+                    WebClipWidgetProvider.updateWidget(this, appWidgetId, null)
+                } else {
+                    WebClipWidgetProvider.updateWidget(this, appWidgetId, bitmap)
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "Capture failed for widget $appWidgetId", t)
                 WebClipWidgetProvider.updateWidget(this, appWidgetId, null)
@@ -116,7 +129,6 @@ class CaptureJobService : JobService() {
          */
         private const val OVERSAMPLE = 1.5f
 
-        private const val OVERRIDE_DEADLINE_MS = 60_000L
         private const val BACKOFF_MS = 30_000L
 
         fun schedule(context: Context, appWidgetId: Int) {
@@ -130,8 +142,9 @@ class CaptureJobService : JobService() {
                 // would run anyway, fail, and never be retried.
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setMinimumLatency(0L)
-                // Stop the system from deferring an urgent refresh indefinitely.
-                .setOverrideDeadline(OVERRIDE_DEADLINE_MS)
+                // No override deadline: combined with the network constraint it makes
+                // the window so short that the system warns the constraints are
+                // unlikely to be satisfied, and defers the job instead of running it.
                 .setBackoffCriteria(BACKOFF_MS, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 // Survive a reboot, so a widget does not go stale until the next alarm.
                 .setPersisted(true)
