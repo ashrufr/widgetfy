@@ -30,4 +30,15 @@
 
     <string name="refresh_clamped">Android does not run background refreshes more often than every 15 minutes, so 15 was used.</string>
     <string name="local_network_rationale">Allow local network access so Widgetfy can load a page from a device on your network.</string>
+
+    <string name="invert_colors">Reverse colours</string>
+    <string name="transparent_frame">Transparent widget frame</string>
+    <string name="page_background">Page background</string>
+
+    <string name="bg_keep">Keep the page’s own</string>
+    <string name="bg_transparent">Transparent</string>
+    <string name="bg_black">Black</string>
+    <string name="bg_dark_grey">Dark grey</string>
+    <string name="bg_light_grey">Light grey</string>
+    <string name="bg_white">White</string>
 </resources>

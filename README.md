@@ -21,7 +21,16 @@ Widgetfy is a web-clip widget app. Add a widget, load any webpage, drag a rectan
 3. Enter a website URL and tap **Load**. The page is shown in a `WebView`.
 4. Scroll the page. Tap **Select area**. Drag a rectangle over the portion to capture. Leave nothing selected to capture the visible area.
 5. Optional: set a widget title and refresh interval in minutes (minimum 15).
-6. Tap **Save**. The widget appears. Resize it on the home screen. Tap it to refresh, double-tap to reconfigure.
+6. Optional appearance: **Reverse colours**, **Transparent widget frame**, and a
+   **Page background** choice (keep the page's own, transparent, or a solid colour).
+7. Tap **Save**. The widget appears. Resize it on the home screen. Tap it to refresh, double-tap to reconfigure.
+
+Appearance is applied when the widget renders, not when the capture is taken, so
+changing it takes effect immediately and the stored capture stays faithful to the
+page. Reversing colours inverts RGB and leaves alpha alone. Choosing a page
+background replaces the capture's dominant colour — for a rendered page, its
+background — with your choice, including fully transparent, so the content can
+float straight over the wallpaper.
 
 If widgets stop refreshing in the background, use **Battery optimisation settings** on the main screen and allow Widgetfy to run unrestricted. This matters most on OEM skins that defer background work aggressively.
 

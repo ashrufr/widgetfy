@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -204,13 +205,32 @@ class WebClipWidgetProvider : AppWidgetProvider() {
         }
 
         fun updateWidget(context: Context, appWidgetId: Int, bitmap: Bitmap?) {
-            val fitted = bitmap?.let {
-                val (maxWidth, maxHeight) = WidgetBitmaps.maxSizePx(context, appWidgetId)
-                WidgetBitmaps.fit(it, maxWidth, maxHeight, WidgetBitmaps.budgetBytes(context))
-            }
+            val fitted = bitmap?.let { prepareBitmap(context, appWidgetId, it) }
             val views = buildViews(context, appWidgetId, fitted)
             applyUpdate(AppWidgetManager.getInstance(context), context, appWidgetId, views, null)
         }
+
+        /** Fits a capture to the widget and applies the widget's appearance settings. */
+        private fun prepareBitmap(
+            context: Context,
+            appWidgetId: Int,
+            bitmap: Bitmap
+        ): Bitmap {
+            val (maxWidth, maxHeight) = WidgetBitmaps.maxSizePx(context, appWidgetId)
+            return WidgetBitmaps.prepare(
+                bitmap,
+                maxWidth,
+                maxHeight,
+                WidgetBitmaps.budgetBytes(context),
+                appearanceOf(WebClipPrefs.load(context, appWidgetId))
+            )
+        }
+
+        private fun appearanceOf(prefs: WebClipPrefs) = WidgetAppearance(
+            invertColors = prefs.invertColors,
+            overrideBackground = prefs.overrideBackground,
+            backgroundColor = prefs.backgroundColor
+        )
 
         /**
          * Publishes a widget update, falling back to an image-free payload if the
@@ -253,6 +273,20 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_title, title)
             views.setViewVisibility(R.id.widget_title, if (title.isEmpty()) View.GONE else View.VISIBLE)
 
+            // The frame is a white rounded rectangle by default. Dropping it lets the
+            // capture sit directly on the wallpaper.
+            if (prefs.transparentFrame) {
+                views.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
+            }
+
+            // Dark grey is only readable on the default white frame. Over a wallpaper or
+            // an inverted (dark) capture, white reads better.
+            val onDark = prefs.transparentFrame || prefs.invertColors
+            views.setTextColor(
+                R.id.widget_title,
+                if (onDark) Color.WHITE else Color.parseColor("#FF444444")
+            )
+
             val displayBitmap = if (!includeBitmap) {
                 null
             } else {
@@ -287,7 +321,8 @@ class WebClipWidgetProvider : AppWidgetProvider() {
                 file,
                 maxWidth,
                 maxHeight,
-                WidgetBitmaps.budgetBytes(context)
+                WidgetBitmaps.budgetBytes(context),
+                appearanceOf(WebClipPrefs.load(context, appWidgetId))
             )
         }
     }

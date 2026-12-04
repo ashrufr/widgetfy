@@ -12,8 +12,11 @@ import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.Spinner
 import android.widget.Toast
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -72,11 +75,25 @@ class WebClipConfigureActivity : Activity() {
         val loadButton = findViewById<Button>(R.id.load_button)
         val selectButton = findViewById<Button>(R.id.select_button)
         val saveButton = findViewById<Button>(R.id.save_button)
+        val invertCheck = findViewById<CheckBox>(R.id.invert_colors)
+        val transparentFrameCheck = findViewById<CheckBox>(R.id.transparent_frame)
+        val backgroundChoice = findViewById<Spinner>(R.id.background_choice)
+
+        backgroundChoice.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            BACKGROUND_LABELS.map { getString(it) }
+        )
 
         val existing = WebClipPrefs.load(this, appWidgetId)
         urlInput.setText(existing.url)
         titleInput.setText(existing.title)
         refreshInput.setText(existing.refreshMinutes.toString())
+        invertCheck.isChecked = existing.invertColors
+        transparentFrameCheck.isChecked = existing.transparentFrame
+        backgroundChoice.setSelection(
+            backgroundIndex(existing.overrideBackground, existing.backgroundColor)
+        )
 
         if (existing.url.isNotBlank()) webView?.loadUrl(existing.url)
         webView?.post {
@@ -130,12 +147,22 @@ class WebClipConfigureActivity : Activity() {
             saveWidget(
                 url = url,
                 title = titleInput.text.toString().trim(),
-                refreshMinutes = refreshMinutes
+                refreshMinutes = refreshMinutes,
+                invertColors = invertCheck.isChecked,
+                transparentFrame = transparentFrameCheck.isChecked,
+                backgroundChoice = backgroundChoice.selectedItemPosition
             )
         }
     }
 
-    private fun saveWidget(url: String, title: String, refreshMinutes: Int) {
+    private fun saveWidget(
+        url: String,
+        title: String,
+        refreshMinutes: Int,
+        invertColors: Boolean,
+        transparentFrame: Boolean,
+        backgroundChoice: Int
+    ) {
         if (url.isBlank()) {
             setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
             finish()
@@ -157,13 +184,20 @@ class WebClipConfigureActivity : Activity() {
                     WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX
                 },
                 refreshMinutes = refreshMinutes,
-                title = title
+                title = title,
+                invertColors = invertColors,
+                transparentFrame = transparentFrame,
+                overrideBackground = backgroundChoice != BACKGROUND_KEEP,
+                backgroundColor = backgroundColorFor(backgroundChoice)
             )
         )
 
         // Re-capture and render the widget. Arming the alarm here matters: the system
         // does not call onUpdate() for a widget that has a configuration activity, so
         // without this a freshly saved widget never refreshed on a schedule.
+        //
+        // Appearance is applied when the widget renders, so changing it takes effect
+        // from the render below without needing a new capture.
         val appWidgetManager = AppWidgetManager.getInstance(this)
         WebClipWidgetProvider.render(this, appWidgetManager, appWidgetId)
         WebClipWidgetProvider.armRefresh(this, appWidgetId)
@@ -265,5 +299,42 @@ class WebClipConfigureActivity : Activity() {
     private companion object {
         const val REQ_LOCAL_NETWORK = 4101
         const val MIN_FALLBACK_HEIGHT_PX = 480
+
+        const val BACKGROUND_KEEP = 0
+        const val BACKGROUND_TRANSPARENT = 1
+        const val BACKGROUND_BLACK = 2
+        const val BACKGROUND_DARK_GREY = 3
+        const val BACKGROUND_LIGHT_GREY = 4
+        const val BACKGROUND_WHITE = 5
+
+        val BACKGROUND_LABELS = listOf(
+            R.string.bg_keep,
+            R.string.bg_transparent,
+            R.string.bg_black,
+            R.string.bg_dark_grey,
+            R.string.bg_light_grey,
+            R.string.bg_white
+        )
+
+        fun backgroundColorFor(choice: Int): Int = when (choice) {
+            BACKGROUND_TRANSPARENT -> 0x00000000
+            BACKGROUND_BLACK -> 0xFF000000.toInt()
+            BACKGROUND_DARK_GREY -> 0xFF212121.toInt()
+            BACKGROUND_LIGHT_GREY -> 0xFFEEEEEE.toInt()
+            BACKGROUND_WHITE -> 0xFFFFFFFF.toInt()
+            else -> WebClipPrefs.DEFAULT_BACKGROUND_COLOR
+        }
+
+        fun backgroundIndex(override: Boolean, color: Int): Int {
+            if (!override) return BACKGROUND_KEEP
+            return when (color) {
+                0x00000000 -> BACKGROUND_TRANSPARENT
+                0xFF000000.toInt() -> BACKGROUND_BLACK
+                0xFF212121.toInt() -> BACKGROUND_DARK_GREY
+                0xFFEEEEEE.toInt() -> BACKGROUND_LIGHT_GREY
+                0xFFFFFFFF.toInt() -> BACKGROUND_WHITE
+                else -> BACKGROUND_KEEP
+            }
+        }
     }
 }

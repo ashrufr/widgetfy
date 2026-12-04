@@ -9,7 +9,11 @@ data class WebClipPrefs(
     val region: Rect = Rect(0, 0, 0, 0),
     val viewportWidthPx: Int = DEFAULT_VIEWPORT_WIDTH_PX,
     val refreshMinutes: Int = DEFAULT_REFRESH_MINUTES,
-    val title: String = ""
+    val title: String = "",
+    val invertColors: Boolean = false,
+    val transparentFrame: Boolean = false,
+    val overrideBackground: Boolean = false,
+    val backgroundColor: Int = DEFAULT_BACKGROUND_COLOR
 ) {
     companion object {
         const val DEFAULT_VIEWPORT_WIDTH_PX = 1080
@@ -22,6 +26,9 @@ data class WebClipPrefs(
          */
         const val MIN_REFRESH_MINUTES = 15
 
+        /** Used when the page's own background is being replaced. */
+        const val DEFAULT_BACKGROUND_COLOR = 0x00000000
+
         private const val PREFS_NAME = "webclip_widget_prefs"
 
         private fun kUrl(id: Int) = "url_$id"
@@ -32,6 +39,10 @@ data class WebClipPrefs(
         private fun kViewport(id: Int) = "viewport_$id"
         private fun kRefresh(id: Int) = "refresh_$id"
         private fun kTitle(id: Int) = "title_$id"
+        private fun kInvert(id: Int) = "invert_$id"
+        private fun kTransparentFrame(id: Int) = "transparent_frame_$id"
+        private fun kOverrideBackground(id: Int) = "override_bg_$id"
+        private fun kBackgroundColor(id: Int) = "bg_color_$id"
 
         fun load(context: Context, appWidgetId: Int): WebClipPrefs {
             val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -45,7 +56,11 @@ data class WebClipPrefs(
                 viewportWidthPx = p.getInt(kViewport(appWidgetId), DEFAULT_VIEWPORT_WIDTH_PX),
                 refreshMinutes = p.getInt(kRefresh(appWidgetId), DEFAULT_REFRESH_MINUTES)
                     .coerceAtLeast(MIN_REFRESH_MINUTES),
-                title = p.getString(kTitle(appWidgetId), "") ?: ""
+                title = p.getString(kTitle(appWidgetId), "") ?: "",
+                invertColors = p.getBoolean(kInvert(appWidgetId), false),
+                transparentFrame = p.getBoolean(kTransparentFrame(appWidgetId), false),
+                overrideBackground = p.getBoolean(kOverrideBackground(appWidgetId), false),
+                backgroundColor = p.getInt(kBackgroundColor(appWidgetId), DEFAULT_BACKGROUND_COLOR)
             )
         }
 
@@ -59,6 +74,10 @@ data class WebClipPrefs(
                 .putInt(kViewport(appWidgetId), prefs.viewportWidthPx)
                 .putInt(kRefresh(appWidgetId), prefs.refreshMinutes.coerceAtLeast(MIN_REFRESH_MINUTES))
                 .putString(kTitle(appWidgetId), prefs.title)
+                .putBoolean(kInvert(appWidgetId), prefs.invertColors)
+                .putBoolean(kTransparentFrame(appWidgetId), prefs.transparentFrame)
+                .putBoolean(kOverrideBackground(appWidgetId), prefs.overrideBackground)
+                .putInt(kBackgroundColor(appWidgetId), prefs.backgroundColor)
                 .apply()
         }
 
@@ -72,6 +91,10 @@ data class WebClipPrefs(
                 .remove(kViewport(appWidgetId))
                 .remove(kRefresh(appWidgetId))
                 .remove(kTitle(appWidgetId))
+                .remove(kInvert(appWidgetId))
+                .remove(kTransparentFrame(appWidgetId))
+                .remove(kOverrideBackground(appWidgetId))
+                .remove(kBackgroundColor(appWidgetId))
                 .apply()
         }
 

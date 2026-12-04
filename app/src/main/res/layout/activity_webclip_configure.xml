@@ -83,6 +83,39 @@
         android:inputType="text"
         android:singleLine="true" />
 
+    <CheckBox
+        android:id="@+id/invert_colors"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="@string/invert_colors" />
+
+    <CheckBox
+        android:id="@+id/transparent_frame"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/transparent_frame" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/page_background"
+            android:textSize="14sp" />
+
+        <Spinner
+            android:id="@+id/background_choice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+    </LinearLayout>
+
     <Button
         android:id="@+id/save_button"
         android:layout_width="match_parent"
