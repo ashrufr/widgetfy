@@ -1,23 +1,24 @@
 plugins {
+    // Built-in Kotlin (AGP 9): no org.jetbrains.kotlin.android plugin.
     id("com.android.application")
-    kotlin("android")
 }
 
 android {
     namespace = "com.widgetfy"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.widgetfy"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        targetSdk = 37
+        versionCode = 2
+        versionName = "2.0"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -27,8 +28,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    lint {
+        abortOnError = true
+        warningsAsErrors = false
+        // Deprecated platform APIs that still have no replacement are reported
+        // as warnings so a real regression stays visible.
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "ObsoleteSdkInt")
     }
 }
 

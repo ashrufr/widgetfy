@@ -79,6 +79,12 @@ class RegionSelectorView @JvmOverloads constructor(
         canvas.drawRect(selectionRect, borderPaint)
     }
 
+    override fun performClick(): Boolean {
+        // The selection gesture is the click; onTouchEvent calls this so accessibility
+        // services still see a completed click.
+        return super.performClick()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!selectionMode) return false
         when (event.actionMasked) {
@@ -101,6 +107,8 @@ class RegionSelectorView @JvmOverloads constructor(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 invalidate()
                 listener?.onSelectionChanged(RectF(selectionRect))
+                // Keeps accessibility services informed of the completed gesture.
+                performClick()
                 return true
             }
         }

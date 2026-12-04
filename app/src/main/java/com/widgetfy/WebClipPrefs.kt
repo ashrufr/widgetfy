@@ -15,6 +15,13 @@ data class WebClipPrefs(
         const val DEFAULT_VIEWPORT_WIDTH_PX = 1080
         const val DEFAULT_REFRESH_MINUTES = 30
 
+        /**
+         * AlarmManager does not honour inexact repeating alarms faster than this, so a
+         * lower value would refresh far less often than the configuration screen says.
+         * The stored value is clamped to this floor.
+         */
+        const val MIN_REFRESH_MINUTES = 15
+
         private const val PREFS_NAME = "webclip_widget_prefs"
 
         private fun kUrl(id: Int) = "url_$id"
@@ -36,7 +43,8 @@ data class WebClipPrefs(
                 url = p.getString(kUrl(appWidgetId), "") ?: "",
                 region = Rect(left, top, right, bottom),
                 viewportWidthPx = p.getInt(kViewport(appWidgetId), DEFAULT_VIEWPORT_WIDTH_PX),
-                refreshMinutes = p.getInt(kRefresh(appWidgetId), DEFAULT_REFRESH_MINUTES),
+                refreshMinutes = p.getInt(kRefresh(appWidgetId), DEFAULT_REFRESH_MINUTES)
+                    .coerceAtLeast(MIN_REFRESH_MINUTES),
                 title = p.getString(kTitle(appWidgetId), "") ?: ""
             )
         }
@@ -49,7 +57,7 @@ data class WebClipPrefs(
                 .putInt(kRight(appWidgetId), prefs.region.right)
                 .putInt(kBottom(appWidgetId), prefs.region.bottom)
                 .putInt(kViewport(appWidgetId), prefs.viewportWidthPx)
-                .putInt(kRefresh(appWidgetId), prefs.refreshMinutes.coerceAtLeast(1))
+                .putInt(kRefresh(appWidgetId), prefs.refreshMinutes.coerceAtLeast(MIN_REFRESH_MINUTES))
                 .putString(kTitle(appWidgetId), prefs.title)
                 .apply()
         }
@@ -65,6 +73,21 @@ data class WebClipPrefs(
                 .remove(kRefresh(appWidgetId))
                 .remove(kTitle(appWidgetId))
                 .apply()
+        }
+
+        /**
+         * Moves settings to a new appWidgetId. The system hands out fresh ids when a
+         * widget is restored from a backup, so without this the restored widget would
+         * come back unconfigured.
+         */
+        fun remap(context: Context, oldId: Int, newId: Int) {
+            if (oldId == newId) return
+            val existing = load(context, oldId)
+            val hasContent = existing.url.isNotBlank() ||
+                existing.title.isNotBlank() ||
+                !existing.region.isEmpty
+            if (hasContent) save(context, newId, existing)
+            clear(context, oldId)
         }
     }
 }

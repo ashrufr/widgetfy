@@ -10,5 +10,6 @@
     android:previewLayout="@layout/widget_webclip"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable"
     android:configure="com.widgetfy.WebClipConfigureActivity"
     android:description="@string/webclip_widget_label" />

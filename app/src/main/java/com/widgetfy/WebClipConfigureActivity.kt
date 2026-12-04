@@ -1,16 +1,20 @@
 package com.widgetfy
 
+import android.Manifest
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.graphics.RectF
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.Toast
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -38,17 +42,27 @@ class WebClipConfigureActivity : Activity() {
             return
         }
 
+        applySystemBarInsets(findViewById(R.id.configure_root))
+
         webView = findViewById(R.id.web_view)
         regionSelector = findViewById(R.id.region_selector)
 
         webView?.apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.useWideViewPort = true
-            settings.loadWithOverviewMode = true
-            settings.builtInZoomControls = true
+            // Match CaptureEngine exactly: no wide viewport and no zoom keeps the page
+            // scale at 1, so view pixels are page pixels and the saved region is exact.
+            // Zoom is off because mapping a zoomed selection back to page coordinates
+            // needs WebView.getScale(), which has been deprecated since API 17.
+            settings.useWideViewPort = false
+            settings.loadWithOverviewMode = false
+            settings.setSupportZoom(false)
+            settings.builtInZoomControls = false
             settings.displayZoomControls = false
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            // Setter only, so it cannot be reached as a Kotlin property.
+            settings.setGeolocationEnabled(false)
             webViewClient = object : WebViewClient() {}
         }
 
@@ -82,29 +96,41 @@ class WebClipConfigureActivity : Activity() {
 
         loadButton.setOnClickListener {
             val url = normalizeUrl(urlInput.text.toString())
-            if (url.isNotBlank()) {
-                webView?.loadUrl(url)
-            }
+            if (url.isBlank()) return@setOnClickListener
+            if (!ensureLocalNetworkAccess(url)) return@setOnClickListener
+            webView?.loadUrl(url)
         }
 
         selectButton.setOnClickListener {
             selectingArea = !selectingArea
             regionSelector?.selectionMode = selectingArea
-            selectButton.text = if (selectingArea) getString(R.string.selecting_area) else getString(R.string.select_area)
-            if (selectingArea) {
-                // Disable scrolling while selecting.
-                webView?.isVerticalScrollBarEnabled = false
+            selectButton.text = if (selectingArea) {
+                getString(R.string.selecting_area)
             } else {
-                webView?.isVerticalScrollBarEnabled = true
+                getString(R.string.select_area)
             }
+            // The overlay consumes touches while selecting, so the page cannot scroll.
+            webView?.isVerticalScrollBarEnabled = !selectingArea
         }
 
         saveButton.setOnClickListener {
+            val url = normalizeUrl(urlInput.text.toString())
+            if (url.isBlank()) return@setOnClickListener
+            if (!ensureLocalNetworkAccess(url)) return@setOnClickListener
+
+            val requested = refreshInput.text.toString().toIntOrNull()
+                ?: WebClipPrefs.DEFAULT_REFRESH_MINUTES
+            val refreshMinutes = requested.coerceAtLeast(WebClipPrefs.MIN_REFRESH_MINUTES)
+            if (requested < WebClipPrefs.MIN_REFRESH_MINUTES) {
+                // Show what will actually be used rather than silently changing it.
+                refreshInput.setText(refreshMinutes.toString())
+                Toast.makeText(this, R.string.refresh_clamped, Toast.LENGTH_LONG).show()
+            }
+
             saveWidget(
-                url = normalizeUrl(urlInput.text.toString()),
+                url = url,
                 title = titleInput.text.toString().trim(),
-                refreshMinutes = refreshInput.text.toString().toIntOrNull()?.coerceAtLeast(1)
-                    ?: WebClipPrefs.DEFAULT_REFRESH_MINUTES
+                refreshMinutes = refreshMinutes
             )
         }
     }
@@ -125,43 +151,56 @@ class WebClipConfigureActivity : Activity() {
             WebClipPrefs(
                 url = url,
                 region = region,
-                viewportWidthPx = if (viewportWidthPx > 0) viewportWidthPx else WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX,
+                viewportWidthPx = if (viewportWidthPx > 0) {
+                    viewportWidthPx
+                } else {
+                    WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX
+                },
                 refreshMinutes = refreshMinutes,
                 title = title
             )
         )
 
-        // Re-capture and render the widget.
+        // Re-capture and render the widget. Arming the alarm here matters: the system
+        // does not call onUpdate() for a widget that has a configuration activity, so
+        // without this a freshly saved widget never refreshed on a schedule.
         val appWidgetManager = AppWidgetManager.getInstance(this)
         WebClipWidgetProvider.render(this, appWidgetManager, appWidgetId)
+        WebClipWidgetProvider.armRefresh(this, appWidgetId)
         CaptureJobService.schedule(this, appWidgetId)
 
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
         finish()
     }
 
-    /** Convert the on-screen selection rectangle to webpage pixel coordinates. */
+    /**
+     * Converts the on-screen selection rectangle to page pixel coordinates.
+     *
+     * The page scale is pinned to 1 by the WebView settings, so view pixels and page
+     * pixels are the same unit and only the scroll offset needs adding.
+     */
     private fun computePageRegion(): Rect {
         val selector = regionSelector
         val view = webView
-        if (selector == null || view == null || !selector.hasSelection()) {
-            // Fall back to currently visible region.
-            val scrollX = view?.scrollX ?: 0
-            val scrollY = view?.scrollY ?: 0
-            val w = view?.width ?: WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX
-            val h = view?.height ?: WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX
-            return Rect(scrollX, scrollY, scrollX + w, scrollY + h)
+        if (view == null) {
+            return Rect(0, 0, WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX, MIN_FALLBACK_HEIGHT_PX)
+        }
+
+        val scrollX = view.scrollX
+        val scrollY = view.scrollY
+
+        if (selector == null || !selector.hasSelection()) {
+            // Fall back to the currently visible region.
+            val width = if (view.width > 0) view.width else WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX
+            val height = if (view.height > 0) view.height else MIN_FALLBACK_HEIGHT_PX
+            return Rect(scrollX, scrollY, scrollX + width, scrollY + height)
         }
 
         val sel: RectF = selector.getSelectionRect()
-        val scale = view.scale.takeIf { it > 0f } ?: 1f
-        val scrollX = view.scrollX * scale
-        val scrollY = view.scrollY * scale
-
-        val left = floor(sel.left + scrollX).toInt()
-        val top = floor(sel.top + scrollY).toInt()
-        val right = ceil(sel.right + scrollX).toInt()
-        val bottom = ceil(sel.bottom + scrollY).toInt()
+        val left = floor(sel.left).toInt() + scrollX
+        val top = floor(sel.top).toInt() + scrollY
+        val right = ceil(sel.right).toInt() + scrollX
+        val bottom = ceil(sel.bottom).toInt() + scrollY
 
         return Rect(left, top, maxOf(right, left + 1), maxOf(bottom, top + 1))
     }
@@ -170,5 +209,61 @@ class WebClipConfigureActivity : Activity() {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return ""
         return if (trimmed.contains("://")) trimmed else "https://$trimmed"
+    }
+
+    /**
+     * Android 17 requires ACCESS_LOCAL_NETWORK for apps that target it to reach
+     * anything on the LAN, so clipping a router page or a home dashboard would
+     * otherwise fail. Only asked for when the URL actually points at a local address.
+     *
+     * Returns true when loading may proceed.
+     */
+    private fun ensureLocalNetworkAccess(url: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) return true
+        if (!isLocalHost(hostOf(url))) return true
+        if (checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return true
+        }
+        Toast.makeText(this, R.string.local_network_rationale, Toast.LENGTH_LONG).show()
+        requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), REQ_LOCAL_NETWORK)
+        return false
+    }
+
+    private fun hostOf(url: String): String {
+        val host = try {
+            Uri.parse(url).host
+        } catch (t: Throwable) {
+            null
+        }
+        return host?.removePrefix("[")?.removeSuffix("]") ?: ""
+    }
+
+    private fun isLocalHost(host: String): Boolean {
+        val h = host.lowercase()
+        if (h.isEmpty()) return false
+        if (h == "localhost" || h == "::1") return true
+        if (h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa")) return true
+        // IPv6 link-local and unique-local ranges.
+        if (h.startsWith("fe80") || h.startsWith("fc") || h.startsWith("fd")) return true
+
+        val parts = h.split('.')
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        return when {
+            octets[0] == 10 -> true
+            octets[0] == 127 -> true
+            octets[0] == 192 && octets[1] == 168 -> true
+            octets[0] == 172 && octets[1] in 16..31 -> true
+            octets[0] == 169 && octets[1] == 254 -> true
+            else -> false
+        }
+    }
+
+    private companion object {
+        const val REQ_LOCAL_NETWORK = 4101
+        const val MIN_FALLBACK_HEIGHT_PX = 480
     }
 }

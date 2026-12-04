@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The user chooses the URL, so plain-HTTP pages (a device on the local network, for
+    example) have to keep working. Cleartext is therefore permitted here rather than
+    through the usesCleartextTraffic attribute, which Android 17 plans to deprecate
+    in favour of this file.
+
+    Certificate transparency is left at the Android 17 default (enabled).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

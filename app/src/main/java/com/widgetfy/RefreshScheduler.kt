@@ -13,10 +13,20 @@ object RefreshScheduler {
 
     const val ACTION_RECAPTURE = "com.widgetfy.ACTION_RECAPTURE"
 
+    /**
+     * Arms the repeating alarm for one widget.
+     *
+     * This is deliberately *not* called every time a capture happens: the alarm
+     * already repeats on its own, so re-arming it on each tick would restart the
+     * interval from "now" and let the effective period drift by however long each
+     * capture took.
+     */
     fun schedule(context: Context, appWidgetId: Int, refreshMinutes: Int) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intervalMs = refreshMinutes.coerceAtLeast(1) * 60_000L
+        val intervalMs = refreshMinutes.coerceAtLeast(WebClipPrefs.MIN_REFRESH_MINUTES) * 60_000L
         val pendingIntent = recaptureIntent(context, appWidgetId)
+        // Cancel first so a changed interval actually takes effect.
+        alarmManager.cancel(pendingIntent)
         alarmManager.setInexactRepeating(
             AlarmManager.ELAPSED_REALTIME_WAKEUP,
             SystemClock.elapsedRealtime() + intervalMs,
