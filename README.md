@@ -4,12 +4,13 @@
 
 ## About
 
-Widgetfy is a web-clip widget app. Add a widget, load any webpage, drag a rectangle over the exact portion you want, and save. The app renders the page offscreen, captures a screenshot of that region, and displays it in a **resizable** home-screen widget. The selected portion is re-captured periodically, on reconfigure, and after reboot or an app update.
+Widgetfy is a web-clip widget app. Add a widget, load any webpage, drag a rectangle over the exact portion you want, and save. The app renders the page offscreen, captures a screenshot of that region, and displays it in a **resizable** home-screen widget that is asked to take the size of the selection and always shows it filling the widget. The selected portion is re-captured periodically, on reconfigure, and after reboot or an app update.
 
 - **App:** `com.widgetfy`, `minSdk 26`, `targetSdk/compileSdk 37` (Android 17), Kotlin + Android framework only.
 - **Toolchain:** AGP 9.5.3 (built-in Kotlin), Gradle 9.6.0, JDK 17+.
 - **Widget:** `WebClipWidgetProvider`, `@xml/widget_webclip`, `@layout/widget_webclip`, `android:resizeMode="horizontal|vertical"`, `android:widgetFeatures="reconfigurable"`.
-- **Configuration:** `WebClipConfigureActivity` (`APPWIDGET_CONFIGURE`); `RegionSelectorView`; per-`appWidgetId` settings.
+- **Sizing:** `WidgetSizing` asks the host for a frame whose image area matches the selection (`AppWidgetManager.updateAppWidgetOptions`), and `WidgetBitmaps.prepare` stretches the capture over that area. The size the widget is actually drawn at comes from the host's `OPTION_APPWIDGET_SIZES` when it reports one, so an ignored request costs nothing but the stretch.
+- **Configuration:** `WebClipConfigureActivity` (`APPWIDGET_CONFIGURE`); `RegionSelectorView` (draw, resize and move the selection); options in `@layout/popup_webclip_options`; per-`appWidgetId` settings. The page can be pinch-zoomed, and the region is saved in the page's own document pixels so a zoomed selection still captures the same content.
 - **Capture:** `CaptureJobService` + `CaptureEngine`; offscreen `WebView`; `WebView.enableSlowWholeDocumentDraw()`; software layer; `draw(Canvas)`; PNG saved; `RemoteViews.setImageViewBitmap`.
 - **Refresh:** `RefreshScheduler` (`AlarmManager.setInexactRepeating`), per-widget minutes with a **15-minute floor**; `CaptureJobService` is a persisted `JobScheduler` job with a network constraint and backoff; `RECEIVE_BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`.
 - **Permissions:** `INTERNET`, `ACCESS_NETWORK_STATE`, `RECEIVE_BOOT_COMPLETED`, `ACCESS_LOCAL_NETWORK`. No accounts, no analytics, no network calls by Widgetfy itself; only the user-chosen webpage is loaded.
@@ -19,11 +20,27 @@ Widgetfy is a web-clip widget app. Add a widget, load any webpage, drag a rectan
 1. Install and open **Widgetfy**.
 2. Tap **Add web-clip widget**, or long-press home screen → **Widgets** → **Widgetfy** → **Web clip**.
 3. Enter a website URL and tap **Load**. The page is shown in a `WebView`.
-4. Scroll the page. Tap **Select area**. Drag a rectangle over the portion to capture. Leave nothing selected to capture the visible area.
-5. Optional: set a widget title and refresh interval in minutes (minimum 15).
-6. Optional appearance: **Reverse colours**, **Transparent widget frame**, and a
+4. Scroll and pinch to zoom the page. Tap **Select area**. Drag a rectangle over the
+   portion to capture, then drag a corner to resize it or drag inside it to move it.
+   Leave nothing selected to capture the visible area.
+5. Optional: tap **⋮** for the widget title, refresh interval in minutes (minimum 15),
+   **Reverse colours**, **Desktop view**, **Transparent widget frame** and a
    **Page background** choice (keep the page's own, transparent, or a solid colour).
-7. Tap **Save**. The widget appears. Resize it on the home screen. Tap it to refresh, double-tap to reconfigure.
+   The options are in a dropdown so the page keeps the rest of the screen.
+6. Tap **Save**. The widget appears, sized to the selection where the launcher allows
+   it. Resize it on the home screen if it does not. Tap it to refresh, double-tap to
+   reconfigure.
+
+Tapping a widget blinks twice, inverted then normal, like a classic Mac menu item — and
+says nothing; the widget's own title is left alone. The blink finishes before a new
+capture is requested, so the capture cannot land mid-blink; anything that renders the
+widget cancels a blink still running.
+
+Sizing: the selection is rendered at the size the widget can display — scaled up when
+the selection is smaller than the widget, so text stays sharp — and then stretched over
+the widget's whole image area, so it is never letterboxed. A widget whose frame the
+launcher sized to the selection shows it without distortion; any other size stretches
+the selection to fill instead.
 
 Appearance is applied when the widget renders, not when the capture is taken, so
 changing it takes effect immediately and the stored capture stays faithful to the
@@ -99,9 +116,9 @@ GitHub credentials are never committed. Local `~/.git_credentials` is only used 
 
 ## Limitations
 
+- A widget's frame belongs to its launcher. There is no public API for a provider to resize a widget, so `WidgetSizing` can only ask: a host that honours `updateAppWidgetOptions` resizes the widget to the selection, and one that does not keeps the size the user gave it. The capture fills the widget either way, so the selection is never letterboxed, but it is stretched when the two shapes differ.
 - Offscreen `WebView.draw(Canvas)` rendering is best-effort. Some dynamic/JS-heavy pages may not render perfectly offscreen.
-- Zoom is disabled in the selection view. Mapping a zoomed selection back to page coordinates requires `WebView.getScale()`, deprecated since API 17; pinning the page scale to 1 keeps the saved region exact instead.
-- The capture and selection views share one coordinate space, so the selection is stored in page pixels at the selection view's width.
+- The region is stored in the page's document pixels, read from `visualViewport` at save time, and the capture scales it into its own pixels with `WebView.getScale()`. That method has been deprecated since API 17 and is still the only way to read the scale a WebView actually applied, including a desktop page's overview scaling. If the page cannot report a viewport, the save falls back to the unzoomed mapping.
 - No arbitrary-website sandboxing beyond Android `WebView`; `INTERNET` is required. Cleartext HTTP is permitted via `network_security_config.xml` because the user chooses the URL.
 - `AlarmManager.setInexactRepeating` is inexact, and Android does not honour intervals under 15 minutes, so the stored interval is clamped to 15.
 - Alarms are deferred while the device is in Doze.

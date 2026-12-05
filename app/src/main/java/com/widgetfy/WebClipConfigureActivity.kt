@@ -10,16 +10,20 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.PopupWindow
 import android.widget.Spinner
 import android.widget.Toast
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 class WebClipConfigureActivity : Activity() {
 
@@ -27,6 +31,8 @@ class WebClipConfigureActivity : Activity() {
     private var webView: WebView? = null
     private var regionSelector: RegionSelectorView? = null
     private var selectingArea = false
+    private var saving = false
+    private var optionsPopup: PopupWindow? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,34 +56,45 @@ class WebClipConfigureActivity : Activity() {
         webView = findViewById(R.id.web_view)
         regionSelector = findViewById(R.id.region_selector)
 
-        webView?.apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            // Match CaptureEngine exactly: no wide viewport and no zoom keeps the page
-            // scale at 1, so view pixels are page pixels and the saved region is exact.
-            // Zoom is off because mapping a zoomed selection back to page coordinates
-            // needs WebView.getScale(), which has been deprecated since API 17.
-            settings.useWideViewPort = false
-            settings.loadWithOverviewMode = false
-            settings.setSupportZoom(false)
-            settings.builtInZoomControls = false
-            settings.displayZoomControls = false
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            // Setter only, so it cannot be reached as a Kotlin property.
-            settings.setGeolocationEnabled(false)
-            webViewClient = object : WebViewClient() {}
-        }
-
         val urlInput = findViewById<EditText>(R.id.url_input)
-        val titleInput = findViewById<EditText>(R.id.title_input)
-        val refreshInput = findViewById<EditText>(R.id.refresh_input)
         val loadButton = findViewById<Button>(R.id.load_button)
         val selectButton = findViewById<Button>(R.id.select_button)
         val saveButton = findViewById<Button>(R.id.save_button)
-        val invertCheck = findViewById<CheckBox>(R.id.invert_colors)
-        val transparentFrameCheck = findViewById<CheckBox>(R.id.transparent_frame)
-        val backgroundChoice = findViewById<Spinner>(R.id.background_choice)
+        val optionsButton = findViewById<View>(R.id.options_button)
+
+        // Title, refresh interval and appearance live in a popup, so the page keeps the
+        // screen. The popup is built once and reused, which keeps whatever was typed
+        // into it across being opened and closed.
+        val optionsView = layoutInflater.inflate(
+            R.layout.popup_webclip_options,
+            findViewById(R.id.configure_root),
+            false
+        )
+        val titleInput = optionsView.findViewById<EditText>(R.id.title_input)
+        val refreshInput = optionsView.findViewById<EditText>(R.id.refresh_input)
+        val invertCheck = optionsView.findViewById<CheckBox>(R.id.invert_colors)
+        val transparentFrameCheck = optionsView.findViewById<CheckBox>(R.id.transparent_frame)
+        val desktopCheck = optionsView.findViewById<CheckBox>(R.id.desktop_view)
+        val backgroundChoice = optionsView.findViewById<Spinner>(R.id.background_choice)
+
+        optionsPopup = buildOptionsPopup(optionsView)
+        optionsButton.setOnClickListener {
+            val popup = optionsPopup ?: return@setOnClickListener
+            if (popup.isShowing) {
+                popup.dismiss()
+            } else {
+                popup.showAsDropDown(optionsButton, dropDownOffsetX(optionsButton, popup), 0)
+            }
+        }
+        optionsView.findViewById<View>(R.id.done_button).setOnClickListener {
+            optionsPopup?.dismiss()
+        }
+
+        val existing = WebClipPrefs.load(this, appWidgetId)
+
+        // Same helper the capture uses, so both views always agree.
+        webView?.settings?.let { applyWebViewSettings(it, this, existing.desktopView) }
+        webView?.webViewClient = object : WebViewClient() {}
 
         backgroundChoice.adapter = ArrayAdapter(
             this,
@@ -85,15 +102,27 @@ class WebClipConfigureActivity : Activity() {
             BACKGROUND_LABELS.map { getString(it) }
         )
 
-        val existing = WebClipPrefs.load(this, appWidgetId)
         urlInput.setText(existing.url)
         titleInput.setText(existing.title)
         refreshInput.setText(existing.refreshMinutes.toString())
         invertCheck.isChecked = existing.invertColors
         transparentFrameCheck.isChecked = existing.transparentFrame
+        desktopCheck.isChecked = existing.desktopView
         backgroundChoice.setSelection(
             backgroundIndex(existing.overrideBackground, existing.backgroundColor)
         )
+
+        desktopCheck.setOnCheckedChangeListener { _, checked ->
+            webView?.settings?.let { applyWebViewSettings(it, this, checked) }
+            // The layout changes with the user agent, so a rectangle drawn on the old
+            // layout no longer describes the same part of the page.
+            regionSelector?.setSelectionRect(RectF())
+            selectingArea = false
+            regionSelector?.selectionMode = false
+            selectButton.text = getString(R.string.select_area)
+            val url = normalizeUrl(urlInput.text.toString())
+            if (url.isNotBlank()) webView?.loadUrl(url)
+        }
 
         if (existing.url.isNotBlank()) webView?.loadUrl(existing.url)
         webView?.post {
@@ -144,23 +173,35 @@ class WebClipConfigureActivity : Activity() {
                 Toast.makeText(this, R.string.refresh_clamped, Toast.LENGTH_LONG).show()
             }
 
-            saveWidget(
-                url = url,
-                title = titleInput.text.toString().trim(),
-                refreshMinutes = refreshMinutes,
-                invertColors = invertCheck.isChecked,
-                transparentFrame = transparentFrameCheck.isChecked,
-                backgroundChoice = backgroundChoice.selectedItemPosition
-            )
+            // The page can be zoomed and scrolled, so the region has to come from the
+            // page itself before anything is stored.
+            if (saving) return@setOnClickListener
+            saving = true
+            computePageRegion { region, pageScale ->
+                saveWidget(
+                    url = url,
+                    region = region,
+                    pageScale = pageScale,
+                    title = titleInput.text.toString().trim(),
+                    refreshMinutes = refreshMinutes,
+                    invertColors = invertCheck.isChecked,
+                    transparentFrame = transparentFrameCheck.isChecked,
+                    desktopView = desktopCheck.isChecked,
+                    backgroundChoice = backgroundChoice.selectedItemPosition
+                )
+            }
         }
     }
 
     private fun saveWidget(
         url: String,
+        region: Rect,
+        pageScale: Float,
         title: String,
         refreshMinutes: Int,
         invertColors: Boolean,
         transparentFrame: Boolean,
+        desktopView: Boolean,
         backgroundChoice: Int
     ) {
         if (url.isBlank()) {
@@ -169,7 +210,6 @@ class WebClipConfigureActivity : Activity() {
             return
         }
 
-        val region = computePageRegion()
         val viewportWidthPx = webView?.width ?: WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX
 
         WebClipPrefs.save(
@@ -188,7 +228,9 @@ class WebClipConfigureActivity : Activity() {
                 invertColors = invertColors,
                 transparentFrame = transparentFrame,
                 overrideBackground = backgroundChoice != BACKGROUND_KEEP,
-                backgroundColor = backgroundColorFor(backgroundChoice)
+                backgroundColor = backgroundColorFor(backgroundChoice),
+                desktopView = desktopView,
+                regionInDocumentPx = true
             )
         )
 
@@ -199,6 +241,16 @@ class WebClipConfigureActivity : Activity() {
         // Appearance is applied when the widget renders, so changing it takes effect
         // from the render below without needing a new capture.
         val appWidgetManager = AppWidgetManager.getInstance(this)
+        // Ask the host for a widget whose image area is the size of the selection, before
+        // anything reads the widget's size. A host that keeps its own size gets the
+        // capture stretched to fill it instead.
+        WidgetSizing.requestSizeForRegion(
+            this,
+            appWidgetId,
+            region,
+            title.isNotBlank(),
+            pageScale
+        )
         WebClipWidgetProvider.render(this, appWidgetManager, appWidgetId)
         WebClipWidgetProvider.armRefresh(this, appWidgetId)
         CaptureJobService.schedule(this, appWidgetId)
@@ -208,34 +260,89 @@ class WebClipConfigureActivity : Activity() {
     }
 
     /**
-     * Converts the on-screen selection rectangle to page pixel coordinates.
+     * Converts the on-screen selection to the page's own document pixels and hands it,
+     * with the scale the capture will render at, to [onReady].
      *
-     * The page scale is pinned to 1 by the WebView settings, so view pixels and page
-     * pixels are the same unit and only the scroll offset needs adding.
+     * The page can be scrolled and zoomed, so view pixels are not page pixels. The page
+     * answers with `visualViewport` — where the visible part sits in the document and how
+     * wide it is — which converts the selection without the deprecated
+     * `WebView.getScale()`. Document pixels are what the capture crops, whichever zoom
+     * level the selection was drawn at.
+     *
+     * If the page cannot answer, the mapping falls back to the unzoomed one this screen
+     * used before zooming was allowed.
      */
-    private fun computePageRegion(): Rect {
-        val selector = regionSelector
+    private fun computePageRegion(onReady: (Rect, Float) -> Unit) {
         val view = webView
-        if (view == null) {
-            return Rect(0, 0, WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX, MIN_FALLBACK_HEIGHT_PX)
+        val selector = regionSelector
+        val density = resources.displayMetrics.density
+        if (view == null || view.width <= 0) {
+            onReady(
+                Rect(0, 0, WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX, MIN_FALLBACK_HEIGHT_PX),
+                density
+            )
+            return
         }
 
-        val scrollX = view.scrollX
-        val scrollY = view.scrollY
-
-        if (selector == null || !selector.hasSelection()) {
-            // Fall back to the currently visible region.
-            val width = if (view.width > 0) view.width else WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX
-            val height = if (view.height > 0) view.height else MIN_FALLBACK_HEIGHT_PX
-            return Rect(scrollX, scrollY, scrollX + width, scrollY + height)
+        val selection = if (selector != null && selector.hasSelection()) {
+            selector.getSelectionRect()
+        } else {
+            // Nothing selected: capture whatever is on screen.
+            RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
         }
 
-        val sel: RectF = selector.getSelectionRect()
-        val left = floor(sel.left).toInt() + scrollX
-        val top = floor(sel.top).toInt() + scrollY
-        val right = ceil(sel.right).toInt() + scrollX
-        val bottom = ceil(sel.bottom).toInt() + scrollY
+        view.evaluateJavascript(VIEWPORT_SCRIPT) { raw ->
+            val viewport = parseViewport(raw)
+            if (viewport == null) {
+                onReady(unzoomedRegion(selection), density)
+                return@evaluateJavascript
+            }
 
+            // Document pixels per view pixel, from the width the page reports for the
+            // part of it that fills the view.
+            val documentPerView = viewport[2] / view.width.toFloat()
+            val left = floor(viewport[0] + selection.left * documentPerView).toInt()
+            val top = floor(viewport[1] + selection.top * documentPerView).toInt()
+            val right = ceil(viewport[0] + selection.right * documentPerView).toInt()
+            val bottom = ceil(viewport[1] + selection.bottom * documentPerView).toInt()
+            val region = Rect(left, top, maxOf(right, left + 1), maxOf(bottom, top + 1))
+            // The layout width does not move with the user's zoom, so dividing the view
+            // width by it gives the scale the capture renders at — which is what the
+            // widget is sized against.
+            val pageScale = if (viewport[4] > 0f) view.width / viewport[4] else density
+            onReady(region, pageScale)
+        }
+    }
+
+    /**
+     * Reads the `pageLeft,pageTop,width,height,layoutWidth` the page reported. Anything
+     * unexpected returns null so the caller can fall back.
+     */
+    private fun parseViewport(raw: String?): FloatArray? {
+        val text = raw?.trim()?.removeSurrounding("\"") ?: return null
+        if (text.isEmpty() || text == "none" || text == "null") return null
+        val parts = text.split(",")
+        if (parts.size != 5) return null
+
+        val values = FloatArray(5)
+        for (i in parts.indices) {
+            val value = parts[i].toFloatOrNull() ?: return null
+            if (!value.isFinite()) return null
+            values[i] = value
+        }
+        // A viewport with no width cannot be divided by.
+        if (values[2] <= 0f || values[3] <= 0f) return null
+        return values
+    }
+
+    /** Selection in page pixels for an unzoomed page, as this screen mapped it before. */
+    private fun unzoomedRegion(selection: RectF): Rect {
+        val view = webView
+            ?: return Rect(0, 0, WebClipPrefs.DEFAULT_VIEWPORT_WIDTH_PX, MIN_FALLBACK_HEIGHT_PX)
+        val left = floor(selection.left).toInt() + view.scrollX
+        val top = floor(selection.top).toInt() + view.scrollY
+        val right = ceil(selection.right).toInt() + view.scrollX
+        val bottom = ceil(selection.bottom).toInt() + view.scrollY
         return Rect(left, top, maxOf(right, left + 1), maxOf(bottom, top + 1))
     }
 
@@ -296,9 +403,71 @@ class WebClipConfigureActivity : Activity() {
         }
     }
 
+    /**
+     * Builds the popup holding the options that are not needed while picking a region.
+     *
+     * It is focusable so its text fields take input, and the background is what lets a
+     * tap outside dismiss it. The height is capped so a short screen scrolls the panel
+     * instead of losing the bottom of it.
+     */
+    private fun buildOptionsPopup(optionsView: View): PopupWindow {
+        val density = resources.displayMetrics.density
+        val margin = (POPUP_MARGIN_DP * density).roundToInt()
+        val width = min(
+            (POPUP_MAX_WIDTH_DP * density).roundToInt(),
+            resources.displayMetrics.widthPixels - 2 * margin
+        )
+
+        // Measured first so the cap below has something to compare against.
+        optionsView.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val height = min(
+            optionsView.measuredHeight,
+            (resources.displayMetrics.heightPixels * POPUP_MAX_HEIGHT_FRACTION).roundToInt()
+        )
+
+        return PopupWindow(optionsView, width, height, true).apply {
+            isFocusable = true
+            isOutsideTouchable = true
+            setBackgroundDrawable(resources.getDrawable(R.drawable.popup_background, theme))
+            elevation = POPUP_ELEVATION_DP * density
+        }
+    }
+
+    /**
+     * Horizontal offset that keeps the popup a margin away from the right edge.
+     *
+     * `showAsDropDown` lines the popup up with the anchor and only pulls it back on
+     * screen, which leaves a panel this wide touching the edge.
+     */
+    private fun dropDownOffsetX(anchor: View, popup: PopupWindow): Int {
+        val location = IntArray(2)
+        anchor.getLocationOnScreen(location)
+        val margin = (POPUP_MARGIN_DP * resources.displayMetrics.density).roundToInt()
+        return resources.displayMetrics.widthPixels - margin - popup.width - location[0]
+    }
+
     private companion object {
         const val REQ_LOCAL_NETWORK = 4101
         const val MIN_FALLBACK_HEIGHT_PX = 480
+
+        /**
+         * Asks the page where the visible part sits in the document — page offset and
+         * width in document pixels — and how wide the document is laid out. Plain
+         * numbers, so nothing has to be parsed as JSON, and "none" when the page has no
+         * visual viewport.
+         */
+        const val VIEWPORT_SCRIPT =
+            "(function(){var v=window.visualViewport;if(!v){return 'none';}" +
+                "return [v.pageLeft,v.pageTop,v.width,v.height," +
+                "document.documentElement.clientWidth].join(',');})()"
+
+        const val POPUP_MARGIN_DP = 8
+        const val POPUP_MAX_WIDTH_DP = 340
+        const val POPUP_MAX_HEIGHT_FRACTION = 0.7f
+        const val POPUP_ELEVATION_DP = 8f
 
         const val BACKGROUND_KEEP = 0
         const val BACKGROUND_TRANSPARENT = 1

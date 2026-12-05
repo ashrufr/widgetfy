@@ -14,7 +14,6 @@
     <string name="pin_unsupported">This home screen does not support adding widgets from an app.</string>
 
     <string name="webclip_widget_label">Web clip</string>
-    <string name="webclip_updating">Updating…</string>
     <string name="webclip_placeholder">Tap to add a webpage portion</string>
     <string name="webclip_image_description">Captured webpage region</string>
     <string name="configure_webclip_widget">Web-clip widget</string>
@@ -25,13 +24,17 @@
     <string name="load">Load</string>
     <string name="select_area">Select area</string>
     <string name="selecting_area">Selecting…</string>
-    <string name="select_help">Scroll the page, tap “Select area”, then drag a rectangle over the portion to capture. Leave nothing selected to capture the visible area. Set refresh minutes (minimum 15), then Save.</string>
+    <string name="options">Options</string>
+    <string name="done">Done</string>
+    <string name="refresh_label">Refresh every (minutes)</string>
+    <string name="select_help">Scroll the page, tap “Select area”, then drag a rectangle over the portion to capture. Leave nothing selected to capture the visible area.</string>
     <string name="save">Save</string>
 
     <string name="refresh_clamped">Android does not run background refreshes more often than every 15 minutes, so 15 was used.</string>
     <string name="local_network_rationale">Allow local network access so Widgetfy can load a page from a device on your network.</string>
 
     <string name="invert_colors">Reverse colours</string>
+    <string name="desktop_view">Desktop view</string>
     <string name="transparent_frame">Transparent widget frame</string>
     <string name="page_background">Page background</string>
 

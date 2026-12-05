@@ -10,7 +10,6 @@ import android.os.Looper
 import android.view.View
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.util.concurrent.atomic.AtomicBoolean
@@ -48,6 +47,12 @@ object CaptureEngine {
     /** Ceiling on a single capture, independent of what the widget asked for. */
     private const val MAX_CAPTURE_PIXELS = 3_000_000.0
 
+    /** Largest factor the page is rendered above its own size. */
+    private const val MAX_CAPTURE_SCALE = 4f
+
+    /** Smallest factor the page is rendered at, so a huge region still yields a bitmap. */
+    private const val MIN_CAPTURE_SCALE = 0.05f
+
     fun captureRegion(
         context: Context,
         url: String,
@@ -55,6 +60,8 @@ object CaptureEngine {
         viewportWidthPx: Int,
         maxWidthPx: Int,
         maxHeightPx: Int,
+        desktopView: Boolean,
+        regionInDocumentPx: Boolean,
         callback: (Bitmap?) -> Unit
     ) {
         val mainHandler = Handler(Looper.getMainLooper())
@@ -82,7 +89,9 @@ object CaptureEngine {
             mainHandler.postDelayed({ finish(null) }, LOAD_TIMEOUT_MS)
 
             try {
-                configure(webView.settings)
+                // Identical settings to the selection view, so the saved region still
+                // describes the same part of the page.
+                applyWebViewSettings(webView.settings, context.applicationContext, desktopView)
                 webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 webView.setWillNotDraw(false)
                 webView.visibility = View.VISIBLE
@@ -106,7 +115,7 @@ object CaptureEngine {
                         pageFinished = true
                         attemptCapture(
                             mainHandler, view, width, region,
-                            maxWidthPx, maxHeightPx, done, ::finish, 0
+                            maxWidthPx, maxHeightPx, regionInDocumentPx, done, ::finish, 0
                         )
                     }
 
@@ -127,26 +136,6 @@ object CaptureEngine {
         }
     }
 
-    private fun configure(settings: WebSettings) {
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        // With these off the page scale is 1, so view pixels are page pixels. The
-        // selection UI uses the same settings, which keeps the saved region exact
-        // without relying on the deprecated WebView.getScale().
-        settings.useWideViewPort = false
-        settings.loadWithOverviewMode = false
-        settings.builtInZoomControls = false
-        settings.displayZoomControls = false
-        settings.offscreenPreRaster = true
-        // Rendering an arbitrary page never needs local file or content access.
-        settings.allowFileAccess = false
-        settings.allowContentAccess = false
-        settings.javaScriptCanOpenWindowsAutomatically = false
-        settings.setSupportMultipleWindows(false)
-        // Setter only, so it cannot be reached as a Kotlin property.
-        settings.setGeolocationEnabled(false)
-    }
-
     private fun attemptCapture(
         handler: Handler,
         view: WebView,
@@ -154,6 +143,7 @@ object CaptureEngine {
         region: Rect,
         maxWidthPx: Int,
         maxHeightPx: Int,
+        regionInDocumentPx: Boolean,
         done: AtomicBoolean,
         callback: (Bitmap?) -> Unit,
         attempt: Int
@@ -162,7 +152,7 @@ object CaptureEngine {
             if (done.get()) return@postDelayed
 
             val bitmap = try {
-                captureNow(view, width, region, maxWidthPx, maxHeightPx)
+                captureNow(view, width, region, maxWidthPx, maxHeightPx, regionInDocumentPx)
             } catch (t: Throwable) {
                 android.util.Log.w(TAG, "captureNow threw on attempt $attempt", t)
                 null
@@ -172,7 +162,7 @@ object CaptureEngine {
                 bitmap?.recycle()
                 attemptCapture(
                     handler, view, width, region,
-                    maxWidthPx, maxHeightPx, done, callback, attempt + 1
+                    maxWidthPx, maxHeightPx, regionInDocumentPx, done, callback, attempt + 1
                 )
                 return@postDelayed
             }
@@ -212,10 +202,19 @@ object CaptureEngine {
         width: Int,
         region: Rect,
         maxWidthPx: Int,
-        maxHeightPx: Int
+        maxHeightPx: Int,
+        regionInDocumentPx: Boolean
     ): Bitmap? {
+        // A region saved from a zoomable page is in document pixels, while the capture
+        // draws the page at its own scale, so the region is scaled into capture pixels.
+        // Regions saved before zooming was allowed are already in those pixels.
+        val pageScale = if (regionInDocumentPx) pageScaleOf(webView) else 1f
+
         val fullWidth = max(max(width, webView.width), 1)
-        val fullHeight = min(max(max(webView.contentHeight, webView.height), 1), MAX_PAGE_HEIGHT_PX)
+        val fullHeight = min(
+            max(max((webView.contentHeight * pageScale).roundToInt(), webView.height), 1),
+            MAX_PAGE_HEIGHT_PX
+        )
 
         // Lay the page out at full size only when it actually changed, so the retry
         // loop does not re-measure the document on every attempt.
@@ -227,22 +226,23 @@ object CaptureEngine {
             webView.layout(0, 0, fullWidth, fullHeight)
         }
 
-        val crop = clampRect(region, fullWidth, fullHeight)
+        val crop = clampRect(scaleRect(region, pageScale), fullWidth, fullHeight)
         if (crop.width() <= 0 || crop.height() <= 0) return null
 
         // A detached WebView never receives a frame, so unless it is marked dirty
         // draw() can keep handing back the same unpainted surface on every attempt.
         webView.invalidate()
 
-        // Scale the whole selection down into a bounded bitmap rather than cropping
-        // it, so the widget still shows everything the user selected.
+        // Scale the whole selection into the widget's size rather than cropping it, so
+        // the widget still shows everything the user selected.
         val scale = captureScale(crop, maxWidthPx, maxHeightPx)
         val outWidth = max(1, (crop.width() * scale).roundToInt())
         val outHeight = max(1, (crop.height() * scale).roundToInt())
 
         android.util.Log.i(
             TAG,
-            "captureNow full=${fullWidth}x${fullHeight} crop=$crop scale=$scale out=${outWidth}x${outHeight}"
+            "captureNow full=${fullWidth}x${fullHeight} crop=$crop pageScale=$pageScale " +
+                "contentHeight=${webView.contentHeight} scale=$scale out=${outWidth}x${outHeight}"
         )
 
         val bitmap = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
@@ -254,6 +254,30 @@ object CaptureEngine {
         return bitmap
     }
 
+    /**
+     * The scale the capture is drawing the page at, in capture pixels per document pixel.
+     *
+     * `getScale()` has been deprecated since API 17, but it is still the only way to read
+     * the scale a WebView actually applied, including the overview-mode scaling a desktop
+     * page is given.
+     */
+    @Suppress("DEPRECATION")
+    private fun pageScaleOf(webView: WebView): Float {
+        val scale = webView.scale
+        return if (scale > 0f) scale else 1f
+    }
+
+    /** Scales a document-pixel rectangle into capture pixels. */
+    private fun scaleRect(rect: Rect, scale: Float): Rect {
+        if (scale == 1f) return rect
+        return Rect(
+            (rect.left * scale).roundToInt(),
+            (rect.top * scale).roundToInt(),
+            (rect.right * scale).roundToInt(),
+            (rect.bottom * scale).roundToInt()
+        )
+    }
+
     private fun clampRect(region: Rect, fullWidth: Int, fullHeight: Int): Rect {
         if (region.isEmpty) return Rect(0, 0, fullWidth, fullHeight)
         val left = region.left.coerceIn(0, fullWidth)
@@ -263,9 +287,18 @@ object CaptureEngine {
         return Rect(left, top, right, bottom)
     }
 
-    /** Downscale factor that fits the selection into the widget size and pixel cap. */
+    /**
+     * Scale that fits the selection into the widget size and pixel cap, in either
+     * direction.
+     *
+     * A selection smaller than the widget is rendered larger, so the widget shows it at
+     * full size rather than magnifying a small capture afterwards. Text is re-rasterised
+     * at the larger size, so zooming in stays sharp.
+     */
     private fun captureScale(rect: Rect, maxWidthPx: Int, maxHeightPx: Int): Float {
-        var scale = 1f
+        if (rect.width() <= 0 || rect.height() <= 0) return 1f
+
+        var scale = if (maxWidthPx > 0 || maxHeightPx > 0) MAX_CAPTURE_SCALE else 1f
         if (maxWidthPx > 0) scale = min(scale, maxWidthPx.toFloat() / rect.width().toFloat())
         if (maxHeightPx > 0) scale = min(scale, maxHeightPx.toFloat() / rect.height().toFloat())
 
@@ -273,6 +306,6 @@ object CaptureEngine {
         if (pixels > 0.0 && pixels * scale * scale > MAX_CAPTURE_PIXELS) {
             scale = min(scale, sqrt(MAX_CAPTURE_PIXELS / pixels).toFloat())
         }
-        return scale.coerceIn(0.05f, 1f)
+        return scale.coerceIn(MIN_CAPTURE_SCALE, MAX_CAPTURE_SCALE)
     }
 }

@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Two compact bars and the page between them.
+
+    Title, refresh interval and appearance live in the options popup instead of stacked
+    rows here, so the page keeps as much of the screen as it can.
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/configure_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="12dp">
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/configure_webclip_widget"
-        android:textSize="18sp"
-        android:textStyle="bold" />
+    android:padding="8dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <EditText
@@ -25,13 +25,26 @@
             android:layout_weight="1"
             android:hint="@string/hint_url"
             android:inputType="textUri"
-            android:singleLine="true" />
+            android:singleLine="true"
+            android:textSize="14sp" />
 
         <Button
             android:id="@+id/load_button"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:minHeight="40dp"
             android:text="@string/load" />
+
+        <ImageButton
+            android:id="@+id/options_button"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/options"
+            android:scaleType="center"
+            android:src="@drawable/ic_more_options" />
 
     </LinearLayout>
 
@@ -39,7 +52,8 @@
         android:id="@+id/page_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="4dp"
         android:layout_weight="1">
 
         <android.webkit.WebView
@@ -57,77 +71,27 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <Button
             android:id="@+id/select_button"
+            style="?android:attr/buttonBarButtonStyle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:minHeight="40dp"
             android:text="@string/select_area" />
 
-        <EditText
-            android:id="@+id/refresh_input"
-            android:layout_width="80dp"
-            android:layout_height="wrap_content"
-            android:hint="@string/hint_refresh_minutes"
-            android:inputType="number" />
-
-    </LinearLayout>
-
-    <EditText
-        android:id="@+id/title_input"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:hint="@string/hint_title"
-        android:inputType="text"
-        android:singleLine="true" />
-
-    <CheckBox
-        android:id="@+id/invert_colors"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="@string/invert_colors" />
-
-    <CheckBox
-        android:id="@+id/transparent_frame"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/transparent_frame" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/page_background"
-            android:textSize="14sp" />
-
-        <Spinner
-            android:id="@+id/background_choice"
+        <Button
+            android:id="@+id/save_button"
+            style="?android:attr/buttonBarButtonStyle"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:minHeight="40dp"
+            android:text="@string/save" />
 
     </LinearLayout>
-
-    <Button
-        android:id="@+id/save_button"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="@string/save" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="@string/select_help"
-        android:textSize="12sp" />
 
 </LinearLayout>

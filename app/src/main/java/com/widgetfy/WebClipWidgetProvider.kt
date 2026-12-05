@@ -4,16 +4,20 @@ import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class WebClipWidgetProvider : AppWidgetProvider() {
 
@@ -91,12 +95,17 @@ class WebClipWidgetProvider : AppWidgetProvider() {
                     AppWidgetManager.EXTRA_APPWIDGET_ID,
                     AppWidgetManager.INVALID_APPWIDGET_ID
                 )
-                if (id != AppWidgetManager.INVALID_APPWIDGET_ID) handleTap(context, id)
+                // The blink is timed work, so the receiver stays alive until it is done.
+                if (id != AppWidgetManager.INVALID_APPWIDGET_ID) handleTap(context, id, goAsync())
             }
         }
     }
 
-    private fun handleTap(context: Context, appWidgetId: Int) {
+    private fun handleTap(
+        context: Context,
+        appWidgetId: Int,
+        pending: BroadcastReceiver.PendingResult
+    ) {
         val taps = context.getSharedPreferences(TAPS_PREFS, Context.MODE_PRIVATE)
         val now = SystemClock.elapsedRealtime()
         val lastId = taps.getInt(KEY_LAST_TAP_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -112,12 +121,19 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE)
                 as android.app.job.JobScheduler
             scheduler.cancel(appWidgetId)
+            // Rendering cancels the first tap's blink, so it cannot flash over the
+            // configuration screen that is about to open.
             render(context, AppWidgetManager.getInstance(context), appWidgetId)
             openConfigure(context, appWidgetId)
+            pending.finish()
             return
         }
-        showUpdating(context, appWidgetId)
-        recapture(context, appWidgetId)
+        // Blink first, then recapture, so the capture cannot land mid-blink and flicker
+        // over it.
+        flashUpdate(context, appWidgetId) {
+            pending.finish()
+            recapture(context, appWidgetId)
+        }
     }
 
     /**
@@ -186,6 +202,19 @@ class WebClipWidgetProvider : AppWidgetProvider() {
         /** Keeps the activity PendingIntent clear of the broadcast request codes. */
         private const val CONFIGURE_REQUEST_OFFSET = 1_000_000
 
+        /** One step of a tap's blink; two flashes take four steps. */
+        private const val BLINK_MS = 130L
+        private const val BLINK_STEPS = 4
+
+        /** Bumped per widget to stop a blink that is still running. */
+        private val blinkTokens = ConcurrentHashMap<Int, Int>()
+
+        private fun nextBlinkToken(appWidgetId: Int): Int {
+            val token = (blinkTokens[appWidgetId] ?: 0) + 1
+            blinkTokens[appWidgetId] = token
+            return token
+        }
+
         /** Arms the periodic alarm for a widget that has a URL configured. */
         fun armRefresh(context: Context, appWidgetId: Int) {
             val prefs = WebClipPrefs.load(context, appWidgetId)
@@ -194,40 +223,86 @@ class WebClipWidgetProvider : AppWidgetProvider() {
         }
 
         fun render(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
+            cancelBlink(appWidgetId)
             val views = buildViews(context, appWidgetId, null)
-            applyUpdate(appWidgetManager, context, appWidgetId, views, null)
+            applyUpdate(appWidgetManager, context, appWidgetId, views, false)
         }
 
-        fun showUpdating(context: Context, appWidgetId: Int) {
-            val status = context.getString(R.string.webclip_updating)
-            val views = buildViews(context, appWidgetId, null, status)
-            applyUpdate(AppWidgetManager.getInstance(context), context, appWidgetId, views, status)
+        /**
+         * Blinks the widget twice — inverted, normal, inverted, normal — the way a
+         * classic Mac menu item acknowledges a click, and leaves it as it was for the
+         * capture that follows.
+         *
+         * The capture is decoded once per appearance and the two are alternated, so the
+         * blink costs two decodes rather than one per step. [onDone] runs when the last
+         * step has been published, or as soon as the blink is cancelled.
+         */
+        fun flashUpdate(context: Context, appWidgetId: Int, onDone: () -> Unit) {
+            val appWidgetManager = AppWidgetManager.getInstance(context)
+            val handler = Handler(Looper.getMainLooper())
+            val normal = buildViews(context, appWidgetId, null)
+            val inverted = buildViews(context, appWidgetId, null, updating = true)
+            val token = nextBlinkToken(appWidgetId)
+
+            fun step(index: Int) {
+                if (index == BLINK_STEPS || blinkTokens[appWidgetId] != token) {
+                    onDone()
+                    return
+                }
+                // Even steps are the flashes, so the blink starts and ends as the widget was.
+                val flash = index % 2 == 0
+                applyUpdate(
+                    appWidgetManager,
+                    context,
+                    appWidgetId,
+                    if (flash) inverted else normal,
+                    flash
+                )
+                handler.postDelayed({ step(index + 1) }, BLINK_MS)
+            }
+            step(0)
+        }
+
+        /** Stops a blink in progress, so a fresh capture is never flashed over. */
+        fun cancelBlink(appWidgetId: Int) {
+            nextBlinkToken(appWidgetId)
         }
 
         fun updateWidget(context: Context, appWidgetId: Int, bitmap: Bitmap?) {
+            cancelBlink(appWidgetId)
             val fitted = bitmap?.let { prepareBitmap(context, appWidgetId, it) }
             val views = buildViews(context, appWidgetId, fitted)
-            applyUpdate(AppWidgetManager.getInstance(context), context, appWidgetId, views, null)
+            applyUpdate(AppWidgetManager.getInstance(context), context, appWidgetId, views, false)
         }
 
-        /** Fits a capture to the widget and applies the widget's appearance settings. */
+        /** Stretches a capture over the widget's image area and applies its appearance. */
         private fun prepareBitmap(
             context: Context,
             appWidgetId: Int,
             bitmap: Bitmap
         ): Bitmap {
-            val (maxWidth, maxHeight) = WidgetBitmaps.maxSizePx(context, appWidgetId)
+            val prefs = WebClipPrefs.load(context, appWidgetId)
+            val (maxWidth, maxHeight) = WidgetSizing.imageAreaPx(
+                context,
+                appWidgetId,
+                prefs.title.isNotBlank()
+            )
             return WidgetBitmaps.prepare(
                 bitmap,
                 maxWidth,
                 maxHeight,
                 WidgetBitmaps.budgetBytes(context),
-                appearanceOf(WebClipPrefs.load(context, appWidgetId))
+                appearanceOf(prefs)
             )
         }
-
-        private fun appearanceOf(prefs: WebClipPrefs) = WidgetAppearance(
-            invertColors = prefs.invertColors,
+        /**
+         * Appearance for a render.
+         *
+         * [flash] inverts the capture while a tap waits for a fresh one. It flips whatever
+         * the widget already does, so the flash is a visible change either way.
+         */
+        private fun appearanceOf(prefs: WebClipPrefs, flash: Boolean = false) = WidgetAppearance(
+            invertColors = prefs.invertColors != flash,
             overrideBackground = prefs.overrideBackground,
             backgroundColor = prefs.backgroundColor
         )
@@ -242,7 +317,7 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             context: Context,
             appWidgetId: Int,
             views: RemoteViews,
-            status: String?
+            updating: Boolean
         ) {
             try {
                 appWidgetManager.updateAppWidget(appWidgetId, views)
@@ -251,7 +326,7 @@ class WebClipWidgetProvider : AppWidgetProvider() {
                 try {
                     appWidgetManager.updateAppWidget(
                         appWidgetId,
-                        buildViews(context, appWidgetId, null, status, includeBitmap = false)
+                        buildViews(context, appWidgetId, null, updating, includeBitmap = false)
                     )
                 } catch (t: Throwable) {
                     Log.e(TAG, "Fallback update failed for widget $appWidgetId", t)
@@ -263,13 +338,15 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             context: Context,
             appWidgetId: Int,
             bitmap: Bitmap?,
-            status: String? = null,
+            updating: Boolean = false,
             includeBitmap: Boolean = true
         ): RemoteViews {
             val prefs = WebClipPrefs.load(context, appWidgetId)
             val views = RemoteViews(context.packageName, R.layout.widget_webclip)
+            val appearance = appearanceOf(prefs, updating)
 
-            val title = status ?: prefs.title.trim()
+            // The title stays the user's own: the flash is what says "updating".
+            val title = prefs.title.trim()
             views.setTextViewText(R.id.widget_title, title)
             views.setViewVisibility(R.id.widget_title, if (title.isEmpty()) View.GONE else View.VISIBLE)
 
@@ -281,7 +358,7 @@ class WebClipWidgetProvider : AppWidgetProvider() {
 
             // Dark grey is only readable on the default white frame. Over a wallpaper or
             // an inverted (dark) capture, white reads better.
-            val onDark = prefs.transparentFrame || prefs.invertColors
+            val onDark = prefs.transparentFrame || appearance.invertColors
             views.setTextColor(
                 R.id.widget_title,
                 if (onDark) Color.WHITE else Color.parseColor("#FF444444")
@@ -290,12 +367,17 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             val displayBitmap = if (!includeBitmap) {
                 null
             } else {
-                bitmap ?: loadSavedBitmap(context, appWidgetId)
+                bitmap ?: loadSavedBitmap(context, appWidgetId, updating)
             }
             if (displayBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_image, displayBitmap)
+                views.setViewVisibility(R.id.widget_image, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_placeholder, View.GONE)
             } else {
-                views.setImageViewResource(R.id.widget_image, R.drawable.ic_webclip_placeholder)
+                // The placeholder is a separate view because the capture fills its view
+                // edge to edge, which would stretch the icon out of shape.
+                views.setViewVisibility(R.id.widget_image, View.GONE)
+                views.setViewVisibility(R.id.widget_placeholder, View.VISIBLE)
             }
 
             val tapIntent = Intent(context, WebClipWidgetProvider::class.java).apply {
@@ -314,15 +396,24 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             return views
         }
 
-        private fun loadSavedBitmap(context: Context, appWidgetId: Int): Bitmap? {
+        private fun loadSavedBitmap(
+            context: Context,
+            appWidgetId: Int,
+            flash: Boolean = false
+        ): Bitmap? {
             val file: File = CaptureJobService.imageFile(context, appWidgetId)
-            val (maxWidth, maxHeight) = WidgetBitmaps.maxSizePx(context, appWidgetId)
+            val prefs = WebClipPrefs.load(context, appWidgetId)
+            val (maxWidth, maxHeight) = WidgetSizing.imageAreaPx(
+                context,
+                appWidgetId,
+                prefs.title.isNotBlank()
+            )
             return WidgetBitmaps.decodeForWidget(
                 file,
                 maxWidth,
                 maxHeight,
                 WidgetBitmaps.budgetBytes(context),
-                appearanceOf(WebClipPrefs.load(context, appWidgetId))
+                appearanceOf(prefs, flash)
             )
         }
     }

@@ -6,9 +6,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.util.SizeF
 import android.view.WindowManager
 import java.io.File
 import kotlin.math.abs
@@ -60,6 +62,9 @@ object WidgetBitmaps {
      */
     private const val KEY_TOLERANCE = 10
 
+    /** Sampling for the single resize step; unfiltered scaling would alias badly. */
+    private val FILTER_PAINT = Paint(Paint.FILTER_BITMAP_FLAG)
+
     /** The system ceiling: `6 * width * height` for the active display configuration. */
     fun memoryCeilingBytes(context: Context): Long {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -79,13 +84,27 @@ object WidgetBitmaps {
     fun budgetBytes(context: Context): Long =
         (memoryCeilingBytes(context) * BUDGET_FRACTION).toLong().coerceAtLeast(1L)
 
-    /** Largest on-screen size the widget can be drawn at, in pixels. */
+    /**
+     * Largest on-screen size the widget can be drawn at, in pixels.
+     *
+     * The host's own list of sizes wins over the min/max bounds, because
+     * [WidgetSizing] writes the size it asks for into those bounds: a host that honours
+     * the request reports the new size, and one that ignores it keeps the widget at the
+     * size it was already drawn at.
+     */
     fun maxSizePx(context: Context, appWidgetId: Int): Pair<Int, Int> {
         val density = context.resources.displayMetrics.density
         val options: Bundle? = try {
             AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId)
         } catch (t: Throwable) {
             null
+        }
+
+        val reported = largestReportedSize(options)
+        if (reported != null) {
+            val width = (reported.width * density).roundToInt()
+            val height = (reported.height * density).roundToInt()
+            if (width > 0 && height > 0) return Pair(width, height)
         }
 
         fun dpToPx(key: String): Int {
@@ -105,6 +124,23 @@ object WidgetBitmaps {
             if (width > 0) width else fallback,
             if (height > 0) height else fallback
         )
+    }
+
+    /**
+     * Largest size in the host's `OPTION_APPWIDGET_SIZES` list, in dp.
+     *
+     * Read through [Bundle.get] rather than the typed getters so it works on every
+     * supported API level without touching a deprecated overload. Hosts that list more
+     * than one size — portrait and landscape, say — are covered by taking the largest,
+     * which is what the max bounds used to give.
+     */
+    private fun largestReportedSize(options: Bundle?): SizeF? {
+        if (options == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val sizes = options.get(AppWidgetManager.OPTION_APPWIDGET_SIZES) as? Iterable<*>
+            ?: return null
+        return sizes.filterIsInstance<SizeF>()
+            .filter { it.width > 0f && it.height > 0f }
+            .maxByOrNull { it.width * it.height }
     }
 
     /**
@@ -139,7 +175,15 @@ object WidgetBitmaps {
     }
 
     /**
-     * Fits [source] to the widget and applies [appearance].
+     * Stretches [source] over the widget's image area and applies [appearance].
+     *
+     * Width and height are scaled independently, so a selection always fills the widget
+     * instead of being letterboxed inside it. [WidgetSizing] asks the host for a widget
+     * whose image area matches the selection, which makes the two scales equal; a host
+     * that keeps its own size leaves the capture stretched to fit.
+     *
+     * A target that would exceed [budgetBytes] is shrunk evenly. The host stretches the
+     * smaller bitmap back over the same area, so only sharpness is lost, never content.
      *
      * Returns [source] itself when nothing needs changing; otherwise a new bitmap.
      * The source is deliberately not recycled so callers cannot trip over a
@@ -153,6 +197,7 @@ object WidgetBitmaps {
         appearance: WidgetAppearance
     ): Bitmap {
         if (source.width <= 0 || source.height <= 0) return source
+        if (maxWidth <= 0 || maxHeight <= 0) return source
 
         val transform = appearance.invertColors || appearance.overrideBackground
         val needsAlpha = appearance.overrideBackground &&
@@ -168,27 +213,25 @@ object WidgetBitmaps {
         val bytesPerPixel = if (targetConfig == Bitmap.Config.RGB_565) 2L else 4L
 
         val maxPixels = (budgetBytes / bytesPerPixel).coerceAtLeast(1L).toDouble()
-        val pixels = source.width.toDouble() * source.height.toDouble()
-
-        var scale = minOf(
-            1f,
-            maxWidth.toFloat() / source.width.toFloat(),
-            maxHeight.toFloat() / source.height.toFloat()
-        )
-        if (pixels * scale * scale > maxPixels) {
-            scale = minOf(scale, sqrt(maxPixels / pixels).toFloat())
+        var width = maxWidth
+        var height = maxHeight
+        val targetPixels = width.toDouble() * height.toDouble()
+        if (targetPixels > maxPixels) {
+            val shrink = sqrt(maxPixels / targetPixels).toFloat()
+            width = max(1, (width * shrink).roundToInt())
+            height = max(1, (height * shrink).roundToInt())
         }
 
-        val width = max(1, (source.width * scale).roundToInt())
-        val height = max(1, (source.height * scale).roundToInt())
-        if (scale >= 0.999f && !transform) return source
+        if (width == source.width && height == source.height && !transform) return source
 
         return try {
             val target = Bitmap.createBitmap(width, height, targetConfig)
             val canvas = Canvas(target)
-            // Plain downscale only. Both transformations are done per pixel below,
-            // which keeps the result predictable and lets them share one pass.
-            canvas.drawBitmap(source, null, Rect(0, 0, width, height), null)
+            // Filtered, because a selection smaller than the widget is now scaled up and
+            // a large one is scaled down in a single step. Both transformations are done
+            // per pixel below, which keeps the result predictable and lets them share
+            // one pass.
+            canvas.drawBitmap(source, null, Rect(0, 0, width, height), FILTER_PAINT)
             if (transform) applyAppearance(target, appearance)
             target
         } catch (t: Throwable) {

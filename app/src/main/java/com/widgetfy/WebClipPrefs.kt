@@ -13,7 +13,14 @@ data class WebClipPrefs(
     val invertColors: Boolean = false,
     val transparentFrame: Boolean = false,
     val overrideBackground: Boolean = false,
-    val backgroundColor: Int = DEFAULT_BACKGROUND_COLOR
+    val backgroundColor: Int = DEFAULT_BACKGROUND_COLOR,
+    val desktopView: Boolean = false,
+    /**
+     * True when [region] is in the page's own document pixels, as saved since the
+     * selection view allowed zooming. False for regions saved before that, which are in
+     * the capture view's pixels.
+     */
+    val regionInDocumentPx: Boolean = false
 ) {
     companion object {
         const val DEFAULT_VIEWPORT_WIDTH_PX = 1080
@@ -43,6 +50,8 @@ data class WebClipPrefs(
         private fun kTransparentFrame(id: Int) = "transparent_frame_$id"
         private fun kOverrideBackground(id: Int) = "override_bg_$id"
         private fun kBackgroundColor(id: Int) = "bg_color_$id"
+        private fun kDesktopView(id: Int) = "desktop_$id"
+        private fun kRegionDocumentPx(id: Int) = "region_document_px_$id"
 
         fun load(context: Context, appWidgetId: Int): WebClipPrefs {
             val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -60,7 +69,9 @@ data class WebClipPrefs(
                 invertColors = p.getBoolean(kInvert(appWidgetId), false),
                 transparentFrame = p.getBoolean(kTransparentFrame(appWidgetId), false),
                 overrideBackground = p.getBoolean(kOverrideBackground(appWidgetId), false),
-                backgroundColor = p.getInt(kBackgroundColor(appWidgetId), DEFAULT_BACKGROUND_COLOR)
+                backgroundColor = p.getInt(kBackgroundColor(appWidgetId), DEFAULT_BACKGROUND_COLOR),
+                desktopView = p.getBoolean(kDesktopView(appWidgetId), false),
+                regionInDocumentPx = p.getBoolean(kRegionDocumentPx(appWidgetId), false)
             )
         }
 
@@ -78,6 +89,8 @@ data class WebClipPrefs(
                 .putBoolean(kTransparentFrame(appWidgetId), prefs.transparentFrame)
                 .putBoolean(kOverrideBackground(appWidgetId), prefs.overrideBackground)
                 .putInt(kBackgroundColor(appWidgetId), prefs.backgroundColor)
+                .putBoolean(kDesktopView(appWidgetId), prefs.desktopView)
+                .putBoolean(kRegionDocumentPx(appWidgetId), prefs.regionInDocumentPx)
                 .apply()
         }
 
@@ -95,6 +108,8 @@ data class WebClipPrefs(
                 .remove(kTransparentFrame(appWidgetId))
                 .remove(kOverrideBackground(appWidgetId))
                 .remove(kBackgroundColor(appWidgetId))
+                .remove(kDesktopView(appWidgetId))
+                .remove(kRegionDocumentPx(appWidgetId))
                 .apply()
         }
 

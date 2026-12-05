@@ -49,7 +49,11 @@ class CaptureJobService : JobService() {
 
         activeJobs[appWidgetId] = params
 
-        val (maxWidth, maxHeight) = WidgetBitmaps.maxSizePx(this, appWidgetId)
+        val (maxWidth, maxHeight) = WidgetSizing.imageAreaPx(
+            this,
+            appWidgetId,
+            prefs.title.isNotBlank()
+        )
 
         CaptureEngine.captureRegion(
             context = this,
@@ -57,7 +61,9 @@ class CaptureJobService : JobService() {
             region = prefs.region,
             viewportWidthPx = prefs.viewportWidthPx,
             maxWidthPx = max(1, (maxWidth * OVERSAMPLE).roundToInt()),
-            maxHeightPx = max(1, (maxHeight * OVERSAMPLE).roundToInt())
+            maxHeightPx = max(1, (maxHeight * OVERSAMPLE).roundToInt()),
+            desktopView = prefs.desktopView,
+            regionInDocumentPx = prefs.regionInDocumentPx
         ) { bitmap ->
             // Only the job that is still current may publish a result. A newer
             // schedule() for the same widget replaces the running job.
