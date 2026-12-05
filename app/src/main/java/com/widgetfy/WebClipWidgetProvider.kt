@@ -90,6 +90,16 @@ class WebClipWidgetProvider : AppWidgetProvider() {
                 )
                 if (id != AppWidgetManager.INVALID_APPWIDGET_ID) recapture(context, id)
             }
+            RefreshScheduler.ACTION_RESTORE -> {
+                val id = intent.getIntExtra(
+                    AppWidgetManager.EXTRA_APPWIDGET_ID,
+                    AppWidgetManager.INVALID_APPWIDGET_ID
+                )
+                if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    // A capture that never arrived: clear the mark and put the widget back.
+                    render(context, AppWidgetManager.getInstance(context), id)
+                }
+            }
             ACTION_WIDGET_TAP -> {
                 val id = intent.getIntExtra(
                     AppWidgetManager.EXTRA_APPWIDGET_ID,
@@ -133,6 +143,8 @@ class WebClipWidgetProvider : AppWidgetProvider() {
         flashUpdate(context, appWidgetId) {
             pending.finish()
             recapture(context, appWidgetId)
+            // A capture that never arrives must not leave the red mark lit.
+            RefreshScheduler.scheduleRestore(context, appWidgetId)
         }
     }
 
@@ -225,7 +237,7 @@ class WebClipWidgetProvider : AppWidgetProvider() {
         fun render(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
             cancelBlink(appWidgetId)
             val views = buildViews(context, appWidgetId, null)
-            applyUpdate(appWidgetManager, context, appWidgetId, views, false)
+            applyUpdate(appWidgetManager, context, appWidgetId, views, false, false)
         }
 
         /**
@@ -236,12 +248,15 @@ class WebClipWidgetProvider : AppWidgetProvider() {
          * The capture is decoded once per appearance and the two are alternated, so the
          * blink costs two decodes rather than one per step. [onDone] runs when the last
          * step has been published, or as soon as the blink is cancelled.
+         *
+         * A small red dot stays in the top-right corner for the whole update, and is
+         * cleared when a fresh capture is published.
          */
         fun flashUpdate(context: Context, appWidgetId: Int, onDone: () -> Unit) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
             val handler = Handler(Looper.getMainLooper())
-            val normal = buildViews(context, appWidgetId, null)
-            val inverted = buildViews(context, appWidgetId, null, updating = true)
+            val normal = buildViews(context, appWidgetId, null, updating = true)
+            val inverted = buildViews(context, appWidgetId, null, flash = true, updating = true)
             val token = nextBlinkToken(appWidgetId)
 
             fun step(index: Int) {
@@ -256,7 +271,8 @@ class WebClipWidgetProvider : AppWidgetProvider() {
                     context,
                     appWidgetId,
                     if (flash) inverted else normal,
-                    flash
+                    flash,
+                    true
                 )
                 handler.postDelayed({ step(index + 1) }, BLINK_MS)
             }
@@ -272,7 +288,9 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             cancelBlink(appWidgetId)
             val fitted = bitmap?.let { prepareBitmap(context, appWidgetId, it) }
             val views = buildViews(context, appWidgetId, fitted)
-            applyUpdate(AppWidgetManager.getInstance(context), context, appWidgetId, views, false)
+            applyUpdate(AppWidgetManager.getInstance(context), context, appWidgetId, views, false, false)
+            // The update has arrived; anything still pending is redundant.
+            RefreshScheduler.cancelRestore(context, appWidgetId)
         }
 
         /** Stretches a capture over the widget's image area and applies its appearance. */
@@ -317,6 +335,7 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             context: Context,
             appWidgetId: Int,
             views: RemoteViews,
+            flash: Boolean,
             updating: Boolean
         ) {
             try {
@@ -326,7 +345,7 @@ class WebClipWidgetProvider : AppWidgetProvider() {
                 try {
                     appWidgetManager.updateAppWidget(
                         appWidgetId,
-                        buildViews(context, appWidgetId, null, updating, includeBitmap = false)
+                        buildViews(context, appWidgetId, null, flash, updating, includeBitmap = false)
                     )
                 } catch (t: Throwable) {
                     Log.e(TAG, "Fallback update failed for widget $appWidgetId", t)
@@ -338,17 +357,24 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             context: Context,
             appWidgetId: Int,
             bitmap: Bitmap?,
+            flash: Boolean = false,
             updating: Boolean = false,
             includeBitmap: Boolean = true
         ): RemoteViews {
             val prefs = WebClipPrefs.load(context, appWidgetId)
             val views = RemoteViews(context.packageName, R.layout.widget_webclip)
-            val appearance = appearanceOf(prefs, updating)
+            val appearance = appearanceOf(prefs, flash)
 
             // The title stays the user's own: the flash is what says "updating".
             val title = prefs.title.trim()
             views.setTextViewText(R.id.widget_title, title)
             views.setViewVisibility(R.id.widget_title, if (title.isEmpty()) View.GONE else View.VISIBLE)
+
+            // Small red mark in the top-right corner while a fresh capture is on its way.
+            views.setViewVisibility(
+                R.id.widget_updating,
+                if (updating) View.VISIBLE else View.GONE
+            )
 
             // The frame is a white rounded rectangle by default. Dropping it lets the
             // capture sit directly on the wallpaper.
@@ -367,7 +393,7 @@ class WebClipWidgetProvider : AppWidgetProvider() {
             val displayBitmap = if (!includeBitmap) {
                 null
             } else {
-                bitmap ?: loadSavedBitmap(context, appWidgetId, updating)
+                bitmap ?: loadSavedBitmap(context, appWidgetId, flash)
             }
             if (displayBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_image, displayBitmap)

@@ -36,6 +36,12 @@ says nothing; the widget's own title is left alone. The blink finishes before a 
 capture is requested, so the capture cannot land mid-blink; anything that renders the
 widget cancels a blink still running.
 
+A small red dot appears in the widget's top-right corner for the whole update — through
+the blink and until the fresh capture is published — and is cleared when it is. A
+capture that cannot happen (no network, a job deferred, one stopped before publishing)
+cannot leave it lit: re-rendering always clears it, and a one-off alarm re-renders the
+widget after a minute.
+
 Sizing: the selection is rendered at the size the widget can display — scaled up when
 the selection is smaller than the widget, so text stays sharp — and then stretched over
 the widget's whole image area, so it is never letterboxed. A widget whose frame the

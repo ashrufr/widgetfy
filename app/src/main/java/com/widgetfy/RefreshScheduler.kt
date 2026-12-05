@@ -13,6 +13,20 @@ object RefreshScheduler {
 
     const val ACTION_RECAPTURE = "com.widgetfy.ACTION_RECAPTURE"
 
+    /** Re-renders a widget, clearing the mark a tap left while it waited for a capture. */
+    const val ACTION_RESTORE = "com.widgetfy.ACTION_RESTORE"
+
+    /**
+     * How long the update mark may stay lit before the widget is re-rendered regardless.
+     *
+     * A capture that succeeds or fails clears it by publishing, but a job the system
+     * defers, or one stopped before publishing, would otherwise leave it lit.
+     */
+    private const val RESTORE_DELAY_MS = 90_000L
+
+    /** Keeps the restore intent clear of the repeating recapture intent. */
+    private const val RESTORE_REQUEST_OFFSET = 2_000_000
+
     /**
      * Arms the repeating alarm for one widget.
      *
@@ -35,9 +49,27 @@ object RefreshScheduler {
         )
     }
 
+    /** Arms the one-off re-render that clears the update mark if no capture arrives. */
+    fun scheduleRestore(context: Context, appWidgetId: Int) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pendingIntent = restoreIntent(context, appWidgetId)
+        alarmManager.cancel(pendingIntent)
+        alarmManager.set(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            SystemClock.elapsedRealtime() + RESTORE_DELAY_MS,
+            pendingIntent
+        )
+    }
+
+    fun cancelRestore(context: Context, appWidgetId: Int) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        alarmManager.cancel(restoreIntent(context, appWidgetId))
+    }
+
     fun cancel(context: Context, appWidgetId: Int) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarmManager.cancel(recaptureIntent(context, appWidgetId))
+        alarmManager.cancel(restoreIntent(context, appWidgetId))
     }
 
     fun cancelAll(context: Context) {
@@ -54,6 +86,19 @@ object RefreshScheduler {
         return PendingIntent.getBroadcast(
             context,
             appWidgetId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun restoreIntent(context: Context, appWidgetId: Int): PendingIntent {
+        val intent = Intent(context, WebClipWidgetProvider::class.java).apply {
+            action = ACTION_RESTORE
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            RESTORE_REQUEST_OFFSET + appWidgetId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

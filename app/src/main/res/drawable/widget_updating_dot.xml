@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Small mark shown while a widget is fetching a fresh capture. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/widget_updating_dot" />
+    <size
+        android:width="10dp"
+        android:height="10dp" />
+</shape>

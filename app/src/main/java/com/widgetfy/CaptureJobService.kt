@@ -43,6 +43,8 @@ class CaptureJobService : JobService() {
         if (!hasNetwork()) {
             // Nothing to capture yet. Ask JobScheduler to retry with backoff instead
             // of burning an attempt and leaving the widget stale until the next alarm.
+            // Re-rendering clears the update mark a tap left behind.
+            WebClipWidgetProvider.updateWidget(this, appWidgetId, null)
             jobFinished(params, true)
             return false
         }
